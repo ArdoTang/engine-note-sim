@@ -5,7 +5,13 @@ find_package(oboe REQUIRED CONFIG)
 
 add_library(engine_synth SHARED
         jni_bridge.cpp
+        EngineSynth.cpp
+        ExhaustDsp.cpp
+        OboePlayer.cpp
 )
+
+target_compile_features(engine_synth PRIVATE cxx_std_17)
+target_compile_options(engine_synth PRIVATE -fno-exceptions -fno-rtti)
 
 target_link_libraries(engine_synth
         oboe::oboe

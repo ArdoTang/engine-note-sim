@@ -10,3 +10,8 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# Keep JNI entry points on NativeAudioBridge (names + signatures).
+-keepclasseswithmembernames,includedescriptorclasses class com.example.engine_note_sim.audio.NativeAudioBridge {
+    native <methods>;
+}
