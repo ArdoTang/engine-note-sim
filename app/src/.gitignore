@@ -1,0 +1,15 @@
+# NDK / CMake 編譯暫存
+.cxx/
+app/.cxx/
+*.so
+*.o
+
+# Android 本機與金鑰設定
+local.properties
+*.jks
+*.keystore
+
+# IDE 暫存
+.idea/caches/
+.idea/libraries/
+.idea/workspace.xml
