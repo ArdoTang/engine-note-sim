@@ -8,6 +8,7 @@ app/.cxx/
 local.properties
 *.jks
 *.keystore
+bulid/
 
 # IDE 暫存
 .idea/caches/
@@ -16,3 +17,7 @@ local.properties
 
 # Other
 treepack.py
+agents.md
+
+# Settings
+.vscode/
