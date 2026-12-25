@@ -55,7 +55,8 @@ public:
 
     void setParams(float freqHz, float resonance, float openness, int cylinders,
                    float howl = 0.72f, float bass = 0.60f, float rpmNorm = 0.0f,
-                   float thickness = 0.60f, float throttle = 0.0f) noexcept;
+                   float thickness = 0.60f, float throttle = 0.0f,
+                   float overrun = 0.0f, float rpm = 0.0f) noexcept;
 
     float process(float in, float valveOpen = 0.0f) noexcept;
 
@@ -68,7 +69,7 @@ private:
     struct Comb {
         std::vector<float> buffer;
         int32_t writeIdx = 0;
-        int32_t delaySamples = 1;
+        float delaySamples = 1.0f;
         float lpState = 0.0f;
     };
 
@@ -84,6 +85,7 @@ private:
     Biquad pipeLp_;
 
     float currentEffectiveFreq_ = -1.0f;
+    float trackedFreq_ = -1.0f;
 
     float targetFreq_ = 118.0f;
     float targetFeedback_ = 0.42f;
@@ -97,9 +99,13 @@ private:
     float gain_ = 1.05f;
     float dryMix_ = 0.35f;
     float wetMix_ = 0.72f;
+    float overrun_ = 0.0f;
+    float lastTubeSum_ = 0.0f;
 
     float smoothCoef_ = 0.005f;
     bool updated_ = false;
 
     void applyDelayLengths(float effFreqHz) noexcept;
 };
+
+

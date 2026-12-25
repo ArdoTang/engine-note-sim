@@ -106,7 +106,7 @@ void ExhaustDsp::prepare(int32_t sampleRate) noexcept {
         combs_[c].buffer.assign(static_cast<size_t>(bufSize_), 0.0f);
         combs_[c].writeIdx = 0;
         combs_[c].lpState = 0.0f;
-        combs_[c].delaySamples = kMinDelaySamples;
+        combs_[c].delaySamples = static_cast<float>(kMinDelaySamples);
     }
 
     headerEq_.reset();
@@ -119,14 +119,18 @@ void ExhaustDsp::prepare(int32_t sampleRate) noexcept {
     smoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.018f * static_cast<float>(sampleRate_))), 0.0f, 1.0f);
 
     currentEffectiveFreq_ = -1.0f;
+    trackedFreq_ = -1.0f;
+    overrun_ = 0.0f;
+    lastTubeSum_ = 0.0f;
     updated_ = false;
 
-    setParams(118.0f, 0.58f, 0.72f, 4, 0.72f, 0.60f, 0.0f, 0.60f, 0.0f);
+    setParams(118.0f, 0.58f, 0.72f, 4, 0.72f, 0.60f, 0.0f, 0.60f, 0.0f, 0.0f);
 }
 
 void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cylinders,
                            float howl, float bass, float rpmNorm,
-                           float thickness, float throttle) noexcept {
+                           float thickness, float throttle, float overrun,
+                           float rpm) noexcept {
     const float f = clampf(freqHz, 55.0f, 200.0f);
     const float r = clampf(resonance, 0.0f, 1.0f);
     const float o = clampf(openness, 0.0f, 1.0f);
@@ -135,71 +139,96 @@ void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cy
     const float rn = clampf(rpmNorm, 0.0f, 1.0f);
     const float th = clampf(thickness, 0.0f, 1.0f);
     const float tr = clampf(throttle, 0.0f, 1.0f);
+    const float ov = clampf(overrun, 0.0f, 1.0f);
     const int cyl = clampi(cylinders, 1, 6);
     const float sr = static_cast<float>(sampleRate_);
+    overrun_ = ov;
 
     // Dynamic exhaust-gas temperature compensation (c ~ 331.3 * sqrt(1 + T/273.15)):
     // ~300C idle/coast (~480 m/s) -> ~580C WOT high RPM (~575 m/s), ~+18% resonance shift.
-    const float tempShift = 1.0f + 0.18f * clampf(0.55f * rn + 0.45f * tr, 0.0f, 1.0f);
+    // On overrun, converge the shift toward the base pipe frequency instead of chasing falling RPM.
+    const float tempShift = 1.0f + 0.18f * clampf(0.55f * rn + 0.45f * tr, 0.0f, 1.0f) *
+                                           (1.0f - 0.78f * ov);
     const float effFreq = clampf(f * tempShift, 55.0f, 260.0f);
 
-    // Keep feedback restrained on higher cylinder counts so pulses never smear into hiss.
-    float cylFbScale = 0.72f;
-    float cylWetScale = 0.78f;
+    // Keep feedback & howl restrained on higher cylinder counts to prevent harsh piercing hiss.
+    float cylFbScale = 0.70f;
+    float cylWetScale = 0.76f;
     float cylDryBoost = 0.0f;
-    float cylHowlScale = 1.0f;
+    float cylHowlScale = 0.78f;
     if (cyl == 1) {
         cylFbScale = 0.28f;
         cylWetScale = 0.44f;
-        cylDryBoost = 0.34f;
+        cylDryBoost = 0.40f;
         cylHowlScale = 0.52f;
     } else if (cyl == 2) {
-        cylFbScale = 0.50f;
-        cylWetScale = 0.62f;
-        cylDryBoost = 0.20f;
-        cylHowlScale = 0.74f;
+        cylFbScale = 0.48f;
+        cylWetScale = 0.60f;
+        cylDryBoost = 0.28f;
+        cylHowlScale = 0.70f;
     } else if (cyl == 3) {
-        cylFbScale = 0.64f;
+        cylFbScale = 0.60f;
+        cylWetScale = 0.72f;
+        cylDryBoost = 0.20f;
+        cylHowlScale = 0.80f;
+    } else if (cyl == 5) {
+        cylFbScale = 0.58f;
         cylWetScale = 0.74f;
-        cylDryBoost = 0.10f;
-        cylHowlScale = 0.90f;
+        cylDryBoost = 0.16f;
+        cylHowlScale = 0.60f;
+    } else if (cyl >= 6) {
+        cylFbScale = 0.54f;
+        cylWetScale = 0.72f;
+        cylDryBoost = 0.16f;
+        cylHowlScale = 0.50f;
+    } else {
+        cylDryBoost = 0.18f;
     }
 
     const float baseFb = 0.05f + r * 0.78f;
     targetFreq_ = effFreq;
-    targetFeedback_ = clampf(baseFb * cylFbScale, 0.0f, kMaxFeedback);
+    targetFeedback_ = clampf(baseFb * cylFbScale * (1.0f - 0.22f * ov), 0.0f, kMaxFeedback);
 
-    // Waveguide loop damping controlled cleanly by openness (muffled wool <-> open tube).
-    const float loopLpHz = 420.0f * std::pow(5400.0f / 420.0f, clampf(o * 0.85f + rn * 0.15f, 0.0f, 1.0f));
+    // Waveguide loop damping: openness opens the tube; overrun automatically converges brightness.
+    const float loopSrc = clampf(o * 0.96f + rn * 0.04f, 0.0f, 1.0f);
+    const float loopLpHz = 420.0f * std::pow(5400.0f / 420.0f, loopSrc * (1.0f - 0.58f * ov));
     targetDampCoef_ = std::max(onePoleCoef(loopLpHz, sr), 0.015f);
 
-    targetGain_ = 0.68f + o * 0.74f;
-    targetWetMix_ = clampf((0.24f + r * 0.64f) * cylWetScale, 0.12f, 0.84f);
-    targetDryMix_ = clampf((0.78f - r * 0.28f) + cylDryBoost * 0.28f, 0.28f, 0.90f);
+    targetGain_ = (0.68f + o * 0.74f) * (1.0f - 0.14f * ov);
+    targetWetMix_ = clampf((0.24f + r * 0.64f) * cylWetScale * (1.0f - 0.18f * ov), 0.10f, 0.84f);
+    targetDryMix_ = clampf((0.78f - r * 0.28f) + cylDryBoost * 0.28f + 0.10f * ov, 0.28f, 0.94f);
 
     // 1. Header primary pipe resonance peaking EQ (stronger & clearly tied to effFreq).
-    headerEq_.setPeaking(effFreq * 2.0f, 2.0f, 3.0f + r * 6.5f, sr);
+    headerEq_.setPeaking(effFreq * 2.0f, 2.0f, (3.0f + r * 6.5f) * (1.0f - 0.35f * ov), sr);
 
-    // 2. Phone-audible bass body Low-Shelf shifted slightly higher (135..240 Hz).
-    const float shelfDb = -3.0f + b * 12.5f - rn * 1.5f;
-    bodyShelf_.setLowShelf(clampf(effFreq * 1.35f, 130.0f, 240.0f), shelfDb, 0.82f, sr);
+    // 2. Low-mid body Low-Shelf: stays anchored at high RPM instead of thinning out.
+    const float shelfDb = -1.5f + b * 12.5f + rn * 4.5f - 1.0f * ov;
+    bodyShelf_.setLowShelf(clampf(effFreq * 1.90f, 180.0f, 340.0f), shelfDb + 1.5f, 0.78f, sr);
 
-    // 3. Mid-pipe chest roar peaking EQ (380..540 Hz).
-    const float chestFreq = 380.0f + 160.0f * rn;
-    chestPeak_.setPeaking(chestFreq, 1.25f, 2.0f + b * 4.5f, sr);
+    // 3. Dynamic firing-fundamental chest roar peaking EQ (220..680 Hz body support).
+    const float firingHz = (rpm > 100.0f) ? (rpm * static_cast<float>(cyl) / 120.0f)
+                                          : (effFreq * 1.5f);
+    const float chestFreq = clampf(firingHz * 0.95f, 220.0f, 680.0f);
+    const float chestDb = (3.5f + b * 5.2f + 3.2f * rn) * (1.0f - 0.20f * ov);
+    chestPeak_.setPeaking(chestFreq, 1.05f, chestDb, sr);
 
-    // 4. Dynamic metallic high-RPM howl peaking EQ (moderate Q/gain to avoid amplifying hiss).
-    const float howlFreq = 1050.0f + 1450.0f * rn;
-    const float howlDb = (h * cylHowlScale) * (1.5f + 7.5f * rn * rn + 1.5f * rn);
-    howlPeak_.setPeaking(howlFreq, 1.9f, howlDb, sr);
+    // 4. Warm straight-through roar peaking EQ (absorptive packing tames harsh >1.5kHz fizz).
+    const float howlFreq = 850.0f + 550.0f * rn;
+    const float howlDb = (h * cylHowlScale) * (0.3f + 1.0f * rn) *
+                         (1.0f - 0.65f * ov);
+    howlPeak_.setPeaking(howlFreq, 1.05f, howlDb, sr);
 
-    // 5. High-shelf brightness tilt for toneThickness (distinct from pipeLp_ openness!).
-    const float tiltDb = -7.5f + th * 13.0f;
+    // 5. High-shelf brightness tilt for toneThickness (tamed top boost, smooth overrun dark tilt).
+    const float tiltDb = (-10.5f + th * 9.5f - 3.5f * rn) * (1.0f - 0.45f * ov) - 2.5f * ov;
     tiltShelf_.setHighShelf(1400.0f, tiltDb, 0.75f, sr);
 
-    // 6. 2nd-order openness Low-Pass (baffled stock 520 Hz <-> straight pipe 6800 Hz).
-    const float pipeLpHz = 520.0f * std::pow(6800.0f / 520.0f, clampf(o * 0.88f + rn * 0.12f, 0.0f, 1.0f));
-    pipeLp_.setLowPass(pipeLpHz, 0.72f, sr);
+    // 6. 2nd-order openness Low-Pass: cap 5-6 cyl high-RPM brightness; stabilize floor on overrun.
+    const float maxPipeHz = (cyl >= 6) ? 2600.0f : (cyl == 5 ? 2800.0f : 3200.0f);
+    const float pipeSrc = clampf(o * 0.95f + rn * 0.05f, 0.0f, 1.0f);
+    const float activePipeLpHz = 520.0f * std::pow(maxPipeHz / 520.0f, pipeSrc);
+    const float overrunPipeLpHz = 1650.0f + 850.0f * o;
+    const float pipeLpHz = activePipeLpHz * (1.0f - ov) + overrunPipeLpHz * ov;
+    pipeLp_.setLowPass(pipeLpHz, 0.70f, sr);
 
     if (!updated_) {
         feedback_ = targetFeedback_;
@@ -210,9 +239,22 @@ void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cy
         updated_ = true;
     }
 
-    if (currentEffectiveFreq_ < 0.0f || std::fabs(effFreq - currentEffectiveFreq_) > 0.35f) {
+    if (trackedFreq_ < 0.0f || currentEffectiveFreq_ < 0.0f) {
+        trackedFreq_ = effFreq;
         currentEffectiveFreq_ = effFreq;
         applyDelayLengths(effFreq);
+    } else {
+        float tracked = effFreq;
+        if (ov > 0.01f) {
+            // Slew-limit resonance tracking during overrun so delay lengths do not chase falling RPM.
+            const float maxStep = 0.012f + 0.10f * (1.0f - ov);
+            tracked = trackedFreq_ + clampf(effFreq - trackedFreq_, -maxStep, maxStep);
+        }
+        trackedFreq_ = tracked;
+        if (std::fabs(trackedFreq_ - currentEffectiveFreq_) > 0.35f) {
+            currentEffectiveFreq_ = trackedFreq_;
+            applyDelayLengths(currentEffectiveFreq_);
+        }
     }
 }
 
@@ -223,8 +265,8 @@ void ExhaustDsp::applyDelayLengths(float effFreqHz) noexcept {
     const int32_t maxDelay = bufSize_ - 2;
     static constexpr float kTubeRatios[kNumCombs] = {1.0f, 1.37f, 1.79f, 2.23f};
     for (int c = 0; c < kNumCombs; ++c) {
-        int32_t d = static_cast<int32_t>(baseDelay * kTubeRatios[c]);
-        d = std::min(std::max(d, kMinDelaySamples), maxDelay);
+        float d = baseDelay * kTubeRatios[c];
+        d = clampf(d, static_cast<float>(kMinDelaySamples), static_cast<float>(maxDelay));
         combs_[c].delaySamples = d;
     }
 }
@@ -240,31 +282,42 @@ float ExhaustDsp::process(float in, float valveOpen) noexcept {
 
     const float vOpen = clampf(valveOpen, 0.0f, 1.0f);
     const float fb = clampf(feedback_ * (1.0f - 0.30f * vOpen), 0.0f, kMaxFeedback);
-    const float ventGain = 0.84f + 0.32f * vOpen;
+    const float ventGain = (0.84f + 0.32f * vOpen) * (1.0f - 0.10f * overrun_);
     const float dc = clampf(dampCoef_, 0.001f, 1.0f);
     const float g = clampf(gain_, 0.0f, 1.8f);
 
-    const float input = warmExhaustShape(in * 0.78f, 0.20f);
+    // Richer warm even-harmonic saturation adds high-RPM body & missing-fundamental weight.
+    const float inputDrive = (0.86f + 0.14f * clampf(targetFreq_ / 220.0f, 0.0f, 1.0f)) *
+                             (1.0f - 0.18f * overrun_);
+    const float inputBias = 0.28f * (1.0f - 0.20f * overrun_);
+    const float input = warmExhaustShape(in * inputDrive, inputBias);
     static constexpr float kTubeWeights[kNumCombs] = {0.42f, 0.25f, 0.19f, 0.14f};
+    const float crossCoupling = 0.025f * lastTubeSum_;
     float sum = 0.0f;
 
     for (int c = 0; c < kNumCombs; ++c) {
         Comb& comb = combs_[c];
-        int32_t readIdx = comb.writeIdx - comb.delaySamples;
-        if (readIdx < 0) readIdx += bufSize_;
-        if (readIdx >= bufSize_) readIdx -= bufSize_;
+        float readPos = static_cast<float>(comb.writeIdx) - comb.delaySamples;
+        while (readPos < 0.0f) readPos += static_cast<float>(bufSize_);
+        while (readPos >= static_cast<float>(bufSize_)) readPos -= static_cast<float>(bufSize_);
+        const int32_t idx0 = static_cast<int32_t>(readPos);
+        const int32_t idx1 = (idx0 + 1 >= bufSize_) ? 0 : (idx0 + 1);
+        const float frac = readPos - static_cast<float>(idx0);
 
-        const float delayed = comb.buffer[static_cast<size_t>(readIdx)];
+        const float d0 = comb.buffer[static_cast<size_t>(idx0)];
+        const float d1 = comb.buffer[static_cast<size_t>(idx1)];
+        const float delayed = d0 + (d1 - d0) * frac;
         comb.lpState += dc * (delayed - comb.lpState);
         if (!(comb.lpState == comb.lpState)) comb.lpState = 0.0f;
 
-        const float crossCoupling = (c > 0) ? (0.03f * sum) : 0.0f;
         const float writeVal = fastTanh(input * 0.56f + fb * comb.lpState + crossCoupling);
         comb.buffer[static_cast<size_t>(comb.writeIdx)] = writeVal;
         comb.writeIdx = (comb.writeIdx + 1 >= bufSize_) ? 0 : (comb.writeIdx + 1);
 
         sum += delayed * kTubeWeights[c];
     }
+    if (!(sum == sum)) sum = 0.0f;
+    lastTubeSum_ = sum;
 
     const float rawWet = sum * g * ventGain;
     float shaped = headerEq_.process(rawWet * 0.76f + in * 0.34f);
@@ -296,5 +349,10 @@ void ExhaustDsp::reset() noexcept {
     dryMix_ = targetDryMix_;
     wetMix_ = targetWetMix_;
     currentEffectiveFreq_ = -1.0f;
+    trackedFreq_ = -1.0f;
+    overrun_ = 0.0f;
+    lastTubeSum_ = 0.0f;
     updated_ = false;
 }
+
+

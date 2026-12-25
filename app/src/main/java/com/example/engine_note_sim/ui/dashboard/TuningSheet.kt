@@ -2,7 +2,6 @@ package com.example.engine_note_sim.ui.dashboard
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -96,31 +94,7 @@ fun TuningSheetContent(
             )
         }
 
-        // ---- 0. 車款排氣預設 ----
-        item(key = "hdr_profiles") { GroupHeader("車款音色預設（GSX-R 系列參考）") }
-
-        item(key = "profiles") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EngineConfig.EXHAUST_PROFILES.forEach { profile ->
-                    val matches = profile.apply(config) == config
-                    ToggleChip(
-                        label = profile.label,
-                        selected = matches,
-                        onClick = { changeState.value(profile.apply) },
-                    )
-                }
-            }
-        }
-
-        item(key = "div_0") { HorizontalDivider(color = DashboardPalette.PanelBorder) }
-
-        // ---- 1. 引擎基礎 ----
+        // ---- 引擎基礎 ----
         item(key = "hdr_base") { GroupHeader("引擎本體") }
 
         item(key = "cylinders") {
@@ -193,7 +167,7 @@ fun TuningSheetContent(
             TuningSection(title = "變速箱（起始檔位）") {
                 for (gear in EngineConfig.MIN_GEAR..EngineConfig.MAX_GEAR) {
                     ToggleChip(
-                        label = gear.toString(),
+                        label = if (gear == 0) "N" else gear.toString(),
                         selected = config.defaultGear == gear,
                         onClick = { changeState.value { it.copy(defaultGear = gear) } },
                     )
@@ -266,7 +240,7 @@ fun TuningSheetContent(
         item(key = "howl") {
             NumericTuningSlider(
                 title = "頭中段集合管（高轉嘶吼）",
-                hint = "← 溫潤收斂 ｜ GSX-R 金屬咆哮 →",
+                hint = "← 溫潤收斂 ｜ 金屬咆哮 →",
                 value = config.highRpmHowl * 100f,
                 valueRange = 0f..100f,
                 unit = "%",
@@ -793,3 +767,4 @@ private fun TuningSheetContentPreview() {
         onConfigChange = {},
     )
 }
+

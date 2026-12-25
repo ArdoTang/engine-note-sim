@@ -120,7 +120,7 @@ treepack.py
 
 - **UI 層（Jetpack Compose）**：
   - 採 Single-Activity（`MainActivity.kt`），保留 `enableEdgeToEdge()` 與 `EnginenotesimTheme`。
-  - 主畫面為駕艙儀表板（`Tachometer`、`RpmReadout`、檔位、換檔提示燈、多點觸控 `ThrottleZone` 與升／降檔按鈕）；進階參數與車型預設（GSX-R 系列參考配置）統一放在 `TuningSheet.kt`（`ModalBottomSheet`），避免切換設定時中斷操控與試聽。
+  - 主畫面為駕艙儀表板（`Tachometer`、`RpmReadout`、檔位、換檔提示燈、多點觸控 `ThrottleZone` 與升／降檔按鈕）；進階物理與聲學參數統一放在 `TuningSheet.kt`（`ModalBottomSheet`），避免切換設定時中斷操控與試聽。
   - **UI 穩定性規範**：
     - `RpmReadout.kt` 的狀態標籤 `Row` 必須保留固定高度（`22.dp`），避免 `斷油`／`回火` 標籤出現或消失時導致轉速錶上下彈跳。
     - `Tachometer.kt` 顯示上限須高於紅線（`redline * 1.18f`，上限 `24000f`），以正確呈現退檔機械超轉區間。
@@ -140,11 +140,13 @@ treepack.py
   - **合成引擎（`EngineSynth`）**：
     - 連續曲軸相位（四衝程 0°–720°、二衝程 0°–360°）+ 點火角度陣列觸發缸壓脈衝。
     - 結合 **256 點預計算非對稱燃燒壓力波表**（`combustionTable_`，於 `prepare()` 去直流並正規化）、**多缸壓力微差**（`cylAsym_[8]`）、**12 階 Nyquist 保護點火波形**（`0.42 * sampleRate` 前漸弱）與 **4 階低頻爆發脈衝**。
-    - 疊加 **AM 振幅調製燃燒湍流噪聲**、**空濾盒進氣吼聲** 與獨立 **210 Hz 引擎本體結構震動旁路**（繞開尖銳排氣共振）。
+    - 疊加 **低階暖諧波（1.5x/2x）**、頻率保護的 `shimmer`（>1.3 kHz 淡出、2.0 kHz 歸零，防止 5/6 缸高轉尖銳哨音）、**AM 振幅調製燃燒湍流噪聲** 與獨立 **引擎本體結構震動旁路**（繞開尖銳排氣共振）。
+    - **物理式進氣聲學模型（雙源激發）**：與各缸燃燒相差 360° 的確定性進氣門負壓脈衝（`perCylIntake`）搭配極少量節氣門紊流邊緣，激發 **Helmholtz 集氣箱共振（`intakeHelmholtz_`, ~95–260 Hz）** 與 **歧管共振峰（`intakeFormant_`, ~360–880 Hz）**，獨立混入 `preMaster` 避免純白噪音嘶聲。
+    - **減速斷油（DFCO）／滑行連續性**：切入／釋放採平滑指數過渡（90 ms / 140 ms），保留 **38%** 基礎脈動下限（`fuelScale = 1 - 0.62 * dfcoMix_`）與節制後的低中頻真空泵氣（`vacTurbulence`），並壓低尖銳爆燃邊緣，避免全放油瞬間像熄火靜音直到 ~1,500 RPM 才恢復或產生大風噪。
   - **排氣共振器（`ExhaustDsp`）**：
-    - **4 管非整數比互耦波導**（`{1.0f, 1.37f, 1.79f, 2.23f}`），由 720° 四行程排氣門開啟包絡（`valveOpen`）動態調製回饋反射係數與釋放增益。
-    - 搭配帶限非對稱軟失真 `warmExhaustShape`（產生偶次諧波厚度）與 **5 段 2 階 RBJ Biquad 濾波器組**（`headerEq_`、`bodyShelf_`、`chestPeak_`、`howlPeak_`、`pipeLp_`，Direct Form II Transposed 並附 NaN 保護）。
-    - 前後端皆須通過 DC blocker 與 `fastTanh` 軟限幅（`masterMakeupGain_ = 1.85f`），避免直流偏移與硬削波破音。
+    - **4 管非整數比互耦波導**（`{1.0f, 1.37f, 1.79f, 2.23f}`），由 720° 四行程排氣門開啟包絡（`valveOpen`）動態調製回饋反射係數與釋放增益，並含排氣溫度動態聲速補償。
+    - 搭配帶限非對稱軟失真 `warmExhaustShape`（產生偶次諧波與心理聲學虛擬低音厚度）與 **6 段 2 階 RBJ Biquad 濾波器組**（`headerEq_`、`bodyShelf_`、動態追蹤點火基頻的 `chestPeak_`、`howlPeak_`、`tiltShelf_`、`pipeLp_`，Direct Form II Transposed 並附 NaN 保護）。
+    - 前後端皆須通過 DC blocker 與 `fastTanh` 軟限幅，避免直流偏移與硬削波破音。
 - **物理與變速箱模型（`EngineSynth`）**：
   - 齒輪比：`kGearRatios[6] = {3.40f, 2.38f, 1.74f, 1.32f, 1.02f, 0.80f}`、`kFinalDrive = 7.8f`、`kWheelRadius = 0.315f`、`kVehicleMass = 280.0f`、`kDrivetrainEff = 0.9f`。
   - **升降檔對稱與平滑曲線**：統一使用 `stepFactor = newRatio / oldRatio` 計算目標轉速，透過 `shiftTargetRpm_` 與 `shiftTargetTimer_` 執行平滑離合接合爬升／降轉，**禁止單幀瞬移 RPM**。
@@ -169,10 +171,11 @@ treepack.py
 
 ## 5. 程式碼風格與命名慣例
 
-- **Kotlin**：遵循 `kotlin.code.style=official`，Compose 元件維持單一職責並提供 `@Preview`。
+- **Kotlin**：遵循 `kotlin.code.style=official`，Compose 元件維持單一職責並提供 `@Preview`。目前預設介面維持通用物理與聲學參數，後續可依需求新增特殊車款預設配置。
 - **C++**：使用 C++17，標頭檔使用 `#pragma once`，避免例外處理（exceptions）與 RTTI 進入音訊路徑；核心檔案拆分為 `OboePlayer`、`EngineSynth`、`ExhaustDsp` 與 `jni_bridge.cpp`。
 - **依賴管理**：新函式庫一律先宣告於 `gradle/libs.versions.toml`，再於 `app/build.gradle.kts` 以 `libs.*` 引用。
 - **Git 規範**：不提交 `.cxx/`、`*.so`、`*.o`、`local.properties` 與 keystore 檔案（已列於 `.gitignore`）。
+
 
 ```
 
@@ -389,32 +392,51 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     const float sr = static_cast<float>(sampleRate_);
     preExhaustDc_.prepare(28.0f, sr);
     masterDc_.prepare(26.0f, sr);
+    masterEarTilt_.reset();
+    masterEarTiltDb_ = -3.8f;
+    masterEarTilt_.setHighShelf(1200.0f, masterEarTiltDb_, 0.70f, sr);
 
     throttleSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.020f * sr)), 0.0f, 1.0f);
     gainSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.020f * sr)), 0.0f, 1.0f);
     paramSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.018f * sr)), 0.0f, 1.0f);
 
     sparkGateSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0025f * sr)), 0.005f, 1.0f);
-    combustMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0080f * sr)), 0.002f, 1.0f);
+    combustMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0220f * sr)), 0.001f, 1.0f);
     motoringMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0250f * sr)), 0.001f, 1.0f);
     popSigSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0020f * sr)), 0.01f, 1.0f);
-    ignitionAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.00055f * sr)), 0.015f, 1.0f);
+    ignitionAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.00018f * sr)), 0.05f, 1.0f);
 
-    crackHpCoef_ = onePoleHpAlpha(680.0f, sr);
-    crackLpCoef_ = onePoleLpCoef(2800.0f, sr);
-    flowHpCoef_ = onePoleHpAlpha(620.0f, sr);
-    flowLpCoef_ = onePoleLpCoef(2100.0f, sr);
-    intakeHpCoef_ = onePoleHpAlpha(750.0f, sr);
+    crackHpCoef_ = onePoleHpAlpha(140.0f, sr);
+    crackLpCoef_ = onePoleLpCoef(1550.0f, sr);
+    flowHpCoef_ = onePoleHpAlpha(180.0f, sr);
+    flowLpCoef_ = onePoleLpCoef(1800.0f, sr);
+    intakeHpCoef_ = onePoleHpAlpha(220.0f, sr);
     intakeLpCoef_ = onePoleLpCoef(2400.0f, sr);
+    clunkEnvDecay_ = std::exp(-1.0f / (0.036f * sr));
+    clunkNoiseDecay_ = std::exp(-1.0f / (0.012f * sr));
+    clunkHpCoef_ = onePoleHpAlpha(420.0f, sr);
+    clunkLpCoef_ = onePoleLpCoef(1400.0f, sr);
 
     blockLpCoef_ = onePoleLpCoef(215.0f, sr);
-    motoringLpCoef_ = onePoleLpCoef(360.0f, sr);
+    motoringLpCoef_ = onePoleLpCoef(780.0f, sr);
 
     popEnvDecay_ = std::exp(-1.0f / (0.024f * sr));
     popCrackDecay_ = std::exp(-1.0f / (0.0055f * sr));
 
+    // Overrun / lift-off acoustic time constants (smooth DFCO entry & gentle recovery near idle).
+    dfcoAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.090f * sr)), 0.0001f, 1.0f);
+    dfcoReleaseCoef_ = clampf(1.0f - std::exp(-1.0f / (0.140f * sr)), 0.0001f, 1.0f);
+    liftThudDecay_ = std::exp(-1.0f / (0.038f * sr));
+    liftThudPuffDecay_ = std::exp(-1.0f / (0.022f * sr));
+    liftLoadMemoryDecay_ = std::exp(-1.0f / (0.42f * sr));
+    liftPuffHpCoef_ = onePoleHpAlpha(110.0f, sr);
+    liftPuffLpCoef_ = onePoleLpCoef(440.0f, sr);
+    vacHpCoef_ = onePoleHpAlpha(120.0f, sr);
+    vacLpCoef_ = onePoleLpCoef(420.0f, sr);
+    vacPulseSmoothCoef_ = clampf(1.0f - std::exp(-kTwoPi * 16.0f / sr), 0.0001f, 1.0f);
+
     localIdleRpm_ = clampf(cfgIdleRpm_.load(std::memory_order_relaxed), 900.0f, 2500.0f);
-    localDefaultGear_ = clampi(cfgDefaultGear_.load(std::memory_order_relaxed), 1, kNumGears);
+    localDefaultGear_ = clampi(cfgDefaultGear_.load(std::memory_order_relaxed), 0, kNumGears);
     localRevResponse_ = clampf(cfgRevResponse_.load(std::memory_order_relaxed), 0.0f, 1.0f);
     localEngineBrakeIntensity_ =
             clampf(cfgEngineBrakeIntensity_.load(std::memory_order_relaxed), 0.0f, 1.0f);
@@ -457,7 +479,7 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     combustMix_ = 1.0f;
     motoringMix_ = 1.0f;
     popSigSmooth_ = 0.0f;
-    masterMakeupGain_ = 1.80f;
+    masterMakeupGain_ = 1.55f;
 
     const float initPopLpHz = 420.0f * std::pow(1800.0f / 420.0f, smoothedBackfireTone_);
     popLpCoef_ = onePoleLpCoef(initPopLpHz, sr);
@@ -471,6 +493,9 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     lastShiftWasDownshift_ = false;
     shiftTargetRpm_ = 0.0f;
     shiftTargetTimer_ = 0.0f;
+    clutchCutTimer_ = 0.0f;
+    clutchCutDuration_ = 0.050f;
+    shiftDipGain_ = 1.0f;
     autoBlipTimer_ = 0.0f;
     autoBlipDuration_ = 0.18f;
     autoBlipPeak_ = 0.72f;
@@ -516,6 +541,10 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     intakeHpPrevIn_ = 0.0f;
     intakeHpState_ = 0.0f;
     intakeLpState_ = 0.0f;
+    intakeHelmholtz_.reset();
+    intakeFormant_.reset();
+    intakeThrottlePrev_ = -1.0f;
+    intakeRpmPrev_ = -1.0f;
 
     // 256-sample asymmetric combustion pressure pulse (sharp rise, smooth blowdown tail).
     {
@@ -555,6 +584,42 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     popHoldTarget_ = 0;
     multiPopDelay_ = 0;
     multiPopCount_ = 0;
+
+    dfcoActive_ = false;
+    dfcoDelayTimer_ = 0.0f;
+    dfcoMix_ = 0.0f;
+    prevRenderThrottle_ = 0.0f;
+    liftLoadMemory_ = 0.0f;
+    liftOffLatched_ = false;
+    liftThudEnv_ = 0.0f;
+    liftThudPhase_ = 0.0f;
+    liftThudFreqHz_ = 86.0f;
+    liftThudCooldown_ = 0.0f;
+    liftThudPuffEnv_ = 0.0f;
+    liftPuffHpPrevIn_ = 0.0f;
+    liftPuffHpState_ = 0.0f;
+    liftPuffLpState_ = 0.0f;
+    vacHpPrevIn_ = 0.0f;
+    vacHpState_ = 0.0f;
+    vacLpState_ = 0.0f;
+    vacLp2State_ = 0.0f;
+    vacPulseSmooth_ = 0.0f;
+    canisterPhase_ = 0.0f;
+    canisterEnv_ = 0.0f;
+    canisterFreqHz_ = 112.0f;
+    canisterGritLp_ = 0.0f;
+    canisterPunchPhase_ = 0.0f;
+    canisterPunchEnv_ = 0.0f;
+    canisterPunchFreqHz_ = 240.0f;
+    clunkEnv_ = 0.0f;
+    clunkPhase_ = 0.0f;
+    clunkFreqHz_ = 155.0f;
+    clunkNoiseEnv_ = 0.0f;
+    clunkHpPrevIn_ = 0.0f;
+    clunkHpState_ = 0.0f;
+    clunkLpState_ = 0.0f;
+    clunkGain_ = 1.0f;
+
     lcgState_ = 0x12345678u;
 
     decimateStride_ = std::max(1, sampleRate_ / 8000);
@@ -654,7 +719,7 @@ void EngineSynth::applyConfigIfChanged() noexcept {
                                   ? wrap720(cfgIgnitionAngles_[i].load(std::memory_order_relaxed))
                                   : 0.0f;
     }
-    localDefaultGear_ = clampi(cfgDefaultGear_.load(std::memory_order_relaxed), 1, kNumGears);
+    localDefaultGear_ = clampi(cfgDefaultGear_.load(std::memory_order_relaxed), 0, kNumGears);
     localCfgIgnition_ = cfgIgnitionEnabled_.load(std::memory_order_relaxed);
     localRedlineRpm_ = clampf(cfgRedlineRpm_.load(std::memory_order_relaxed), 4000.0f, 20000.0f);
     localIdleRpm_ = clampf(cfgIdleRpm_.load(std::memory_order_relaxed), 900.0f, 2500.0f);
@@ -715,6 +780,21 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
     const float idleRpm = clampf(localIdleRpm_, 900.0f, 2500.0f);
     const float safetyMaxRpm = std::min(30000.0f, std::max(redline * 1.65f, 26000.0f));
     const bool throttleClosed = (effThrottle < 0.04f);
+    // DFCO (deceleration fuel cut-off) with hysteresis: cut fuel above fast-idle,
+    // restore before idle so the engine does not stumble and auto-blips stay audible.
+    if (!dfcoActive_) {
+        if (ignitionEnabled && effThrottle < 0.04f && rpm_ > idleRpm + 620.0f) {
+            dfcoDelayTimer_ += dt;
+            if (dfcoDelayTimer_ >= 0.18f) {
+                dfcoActive_ = true;
+            }
+        } else {
+            dfcoDelayTimer_ = 0.0f;
+        }
+    } else if (!ignitionEnabled || effThrottle > 0.07f || rpm_ <= idleRpm + 320.0f) {
+        dfcoActive_ = false;
+        dfcoDelayTimer_ = 0.0f;
+    }
     const float revScale = 0.25f + 1.05f * smoothedRevResponse_;
 
     if (gear_ != prevGear_ && prevGear_ >= 1 && gear_ >= 1) {
@@ -743,38 +823,93 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
                 autoBlipTimer_ = 0.0f;
             }
             upshiftDipTimer_ = 0.0f;
-            shiftBlendTimer_ = 0.13f;
+            shiftBlendTimer_ = (gear_ >= 4) ? 0.072f : (gear_ == 3 ? 0.088f : 0.105f);
             lastShiftWasDownshift_ = true;
         } else {
             autoBlipTimer_ = 0.0f;
+            const float upBlendDur = (gear_ >= 5) ? 0.055f : (gear_ == 4 ? 0.068f : (gear_ == 3 ? 0.080f : 0.095f));
+            const float upTargetDur = (gear_ >= 5) ? 0.050f : (gear_ == 4 ? 0.064f : (gear_ == 3 ? 0.075f : 0.090f));
             if (ignitionEnabled && effThrottle < 0.18f && rpm_ <= idleRpm + 260.0f) {
-                upshiftDipTimer_ = 0.12f + 0.03f * static_cast<float>(gear_ - 1);
+                upshiftDipTimer_ = 0.10f + 0.02f * static_cast<float>(gear_ - 1);
                 upshiftRecoveryTarget_ = idleRpm;
                 upshiftRecoveryRate_ =
                         clampf(2200.0f - 250.0f * static_cast<float>(gear_ - 1), 800.0f, 2200.0f);
                 shiftTargetRpm_ = std::max(
                         idleRpm * 0.72f,
                         rpm_ * (0.76f + 0.12f * clampf(stepFactor, 0.55f, 0.90f)));
-                shiftTargetTimer_ = 0.08f;
+                shiftTargetTimer_ = std::min(0.075f, upTargetDur);
             } else {
                 const float ratioTarget = std::max(
                         idleRpm * 0.85f,
                         std::min(rpm_ * stepFactor, std::max(projectedCoupledRpm, rpm_ * stepFactor)));
                 shiftTargetRpm_ = clampf(ratioTarget, idleRpm * 0.85f, safetyMaxRpm * 0.95f);
-                shiftTargetTimer_ = 0.12f;
+                shiftTargetTimer_ = upTargetDur;
                 upshiftDipTimer_ = 0.0f;
             }
-            shiftBlendTimer_ = 0.12f;
+            shiftBlendTimer_ = upBlendDur;
             lastShiftWasDownshift_ = false;
         }
         clutchLocked_ = false;
         prevGear_ = gear_;
     } else if (gear_ != prevGear_) {
+        // Trigger mechanical shift clunk on N -> 1 (strongest) or gear -> N (light fork click).
+        const float bassWeight = 0.72f + 0.50f * smoothedExhaustBass_;
+        const float cylWeight = (localCylinders_ <= 2) ? 1.15f : 1.0f;
+        if (prevGear_ == 0 && gear_ == 1) {
+            clunkEnv_ = 1.0f;
+            clunkNoiseEnv_ = 0.95f;
+            clunkFreqHz_ = 185.0f;
+            clunkPhase_ = 0.0f;
+            clunkGain_ = 0.92f * bassWeight * cylWeight;
+            clutchCutDuration_ = 0.055f;
+            clutchCutTimer_ = clutchCutDuration_;
+            // Slight idle tug when engaging 1st from Neutral.
+            shiftTargetRpm_ = std::max(idleRpm * 0.88f, rpm_ * 0.84f);
+            shiftTargetTimer_ = 0.085f;
+        } else if (gear_ == 0) {
+            clunkEnv_ = 0.25f;
+            clunkNoiseEnv_ = 0.42f;
+            clunkFreqHz_ = 215.0f;
+            clunkPhase_ = 0.0f;
+            clunkGain_ = 0.36f;
+            clutchCutDuration_ = 0.040f;
+            clutchCutTimer_ = clutchCutDuration_;
+            shiftTargetTimer_ = 0.0f;
+        } else {
+            clunkEnv_ = 0.55f;
+            clunkNoiseEnv_ = 0.65f;
+            clunkFreqHz_ = 175.0f;
+            clunkPhase_ = 0.0f;
+            clunkGain_ = 0.58f * bassWeight * cylWeight;
+            clutchCutDuration_ = 0.048f;
+            clutchCutTimer_ = clutchCutDuration_;
+            shiftTargetTimer_ = 0.0f;
+        }
         prevGear_ = gear_;
         clutchLocked_ = false;
-        shiftTargetTimer_ = 0.0f;
     }
 
+    // Trigger shift clunk for engaged gear-to-gear shifts (shorter cut & softer in 4th-6th).
+    const float expectedBlendDur = lastShiftWasDownshift_
+            ? ((gear_ >= 4) ? 0.072f : (gear_ == 3 ? 0.088f : 0.105f))
+            : ((gear_ >= 5) ? 0.055f : (gear_ == 4 ? 0.068f : (gear_ == 3 ? 0.080f : 0.095f)));
+    if (shiftBlendTimer_ >= expectedBlendDur - 0.001f && clutchCutTimer_ <= 0.001f) {
+        const float bassWeight = 0.72f + 0.45f * smoothedExhaustBass_;
+        const float isLowShift = (gear_ <= 2) ? 0.68f : ((gear_ <= 4) ? 0.44f : 0.30f);
+        clunkEnv_ = isLowShift;
+        clunkNoiseEnv_ = isLowShift * 0.80f;
+        clunkFreqHz_ = 135.0f + 15.0f * (lastShiftWasDownshift_ ? 1.0f : 0.0f);
+        clunkPhase_ = 0.0f;
+        clunkGain_ = (0.48f + 0.14f * (lastShiftWasDownshift_ ? 1.0f : 0.0f)) * bassWeight;
+        if (lastShiftWasDownshift_) {
+            clutchCutDuration_ = (gear_ >= 4) ? 0.028f : (gear_ == 3 ? 0.036f : 0.046f);
+        } else {
+            clutchCutDuration_ = (gear_ >= 5) ? 0.025f : (gear_ == 4 ? 0.034f : (gear_ == 3 ? 0.040f : 0.048f));
+        }
+        clutchCutTimer_ = clutchCutDuration_;
+    }
+
+    if (clutchCutTimer_ > 0.0f) clutchCutTimer_ = std::max(0.0f, clutchCutTimer_ - dt);
     if (shiftTargetTimer_ > 0.0f) shiftTargetTimer_ = std::max(0.0f, shiftTargetTimer_ - dt);
     if (shiftBlendTimer_ > 0.0f) shiftBlendTimer_ = std::max(0.0f, shiftBlendTimer_ - dt);
 
@@ -855,7 +990,8 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
     }
 
     float torque = 0.0f;
-    if (ignitionEnabled && (!revLimitActive_ || revLimitGateOpen_)) {
+    const bool clutchCutActive = (clutchCutTimer_ > 0.0f);
+    if (ignitionEnabled && !clutchCutActive && (!revLimitActive_ || revLimitGateOpen_)) {
         torque = torqueFactor(rpm_) * 128.0f * effThrottle * revScale;
         if (rpm_ < idleRpm + 180.0f) {
             torque += std::max(0.0f, idleRpm - rpm_) * 0.07f + 4.5f;
@@ -866,7 +1002,7 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
 
     if (!gearEngaged) {
         clutchLocked_ = false;
-        const float inertia = 0.065f;
+        const float inertia = (localCylinders_ <= 2) ? 0.032f : 0.022f;
         if (ignitionEnabled) {
             if (throttleClosed && rpm_ > idleRpm + 50.0f) {
                 const float decelRpmPerSec = 1600.0f + 3400.0f * smoothedEngineBrake_;
@@ -928,8 +1064,17 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         const float coupledRpm = wheelRpm * ratio;
 
         if (!ignitionEnabled) {
-            clutchLocked_ = false;
-            rpm_ = rpm_ - (2400.0f + 1200.0f * smoothedEngineBrake_) * dt;
+            if (speedMps_ > 0.35f && coupledRpm > idleRpm * 0.65f) {
+                // Keep engine spinning with rear wheel via engine braking when ignition is cut in gear.
+                clutchLocked_ = true;
+                rpm_ += (coupledRpm - rpm_) * std::min(1.0f, 18.0f * dt);
+            } else {
+                clutchLocked_ = false;
+                rpm_ = rpm_ - (2200.0f + 900.0f * smoothedEngineBrake_) * dt;
+            }
+        } else if (clutchCutTimer_ > 0.0f) {
+            // Brief clutch-pull gap: engine unloads slightly before engaging the next gear.
+            rpm_ = std::max(idleRpm, rpm_ - (650.0f + 450.0f * smoothedEngineBrake_) * dt);
         } else if (shiftTargetTimer_ > 0.0f) {
             const float rampRate = lastShiftWasDownshift_ ? 22.0f : 20.0f;
             rpm_ += (shiftTargetRpm_ - rpm_) * std::min(1.0f, rampRate * dt);
@@ -958,7 +1103,9 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
             }
 
             if (clutchLocked_) {
-                rpm_ += (coupledRpm - rpm_) * std::min(1.0f, 24.0f * dt);
+                const float maxDelta = 6500.0f * dt;
+                const float diff = (coupledRpm - rpm_) * std::min(1.0f, 20.0f * dt);
+                rpm_ += clampf(diff, -maxDelta, maxDelta);
             } else if (coupledRpm > rpm_ + 40.0f && shiftBlendTimer_ > 0.0f) {
                 rpm_ += (coupledRpm - rpm_) * std::min(1.0f, 26.0f * dt);
                 if (coupledRpm - rpm_ < 60.0f) clutchLocked_ = true;
@@ -983,7 +1130,10 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
                 if (shiftBlendTimer_ > 0.0f && (!lastShiftWasDownshift_ || coupledRpm > nextRpm)) {
                     nextRpm += (coupledRpm - nextRpm) * std::min(1.0f, 18.0f * dt);
                 }
-                if (nextRpm < coupledRpm) nextRpm = coupledRpm;
+                if (nextRpm < coupledRpm) {
+                    const float maxBumpJump = 5500.0f * dt;
+                    nextRpm = std::min(coupledRpm, nextRpm + maxBumpJump);
+                }
                 if (nextRpm < idleRpm) nextRpm = idleRpm;
                 rpm_ = nextRpm;
             }
@@ -1036,8 +1186,16 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             autoBlipTimer_ = std::max(0.0f, autoBlipTimer_ - dt);
         }
 
-        const float effThrottle = clampf(std::max(smoothedThrottle_, autoBlipEnv), 0.0f, 1.0f);
+        const float rawT = clampf(smoothedThrottle_, 0.0f, 1.0f);
+        const float shapedT = std::pow(rawT, 1.6f);
+        const float effThrottle = clampf(std::max(shapedT, autoBlipEnv), 0.0f, 1.0f);
         const float rpmNormClamped = clampf(rpm_ / 18000.0f, 0.0f, 1.0f);
+
+        const float dfcoTarget = dfcoActive_ ? 1.0f : 0.0f;
+        const float dfcoCoef = (dfcoTarget > dfcoMix_) ? dfcoAttackCoef_ : dfcoReleaseCoef_;
+        dfcoMix_ += dfcoCoef * (dfcoTarget - dfcoMix_);
+        if (!(dfcoMix_ == dfcoMix_)) dfcoMix_ = 0.0f;
+        dfcoMix_ = clampf(dfcoMix_, 0.0f, 1.0f);
 
         if (controlCounter_ <= 0) {
             controlCounter_ = kControlTickSamples;
@@ -1046,10 +1204,38 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             gear_ = clampi(ctlGear_.load(std::memory_order_relaxed), 0, kNumGears);
             updatePhysics(effThrottle, ignitionEnabled);
 
+            // Dynamic psychoacoustic tilt: deepen shelf above 4,500 RPM to suppress 1.5-3.8 kHz masking.
+            const float highMaskRamp = clampf((rpm_ - 4500.0f) / 6500.0f, 0.0f, 1.0f);
+            const float targetTiltDb = -3.8f - 3.8f * highMaskRamp;
+            if (std::fabs(targetTiltDb - masterEarTiltDb_) > 0.15f) {
+                masterEarTiltDb_ = targetTiltDb;
+                masterEarTilt_.setHighShelf(1200.0f, masterEarTiltDb_, 0.70f, sr);
+            }
+
             exhaust_.setParams(localExhaustFreqHz_, localExhaustResonance_,
                                localExhaustOpenness_, localCylinders_,
                                smoothedHighRpmHowl_, smoothedExhaustBass_,
-                               rpmNormClamped, smoothedToneThickness_, effThrottle);
+                               rpmNormClamped, smoothedToneThickness_, effThrottle,
+                               dfcoMix_, rpm_);
+
+            // Update airbox Helmholtz & runner formant resonators when RPM or throttle changes.
+            if (std::fabs(effThrottle - intakeThrottlePrev_) > 0.015f ||
+                std::fabs(rpm_ - intakeRpmPrev_) > 120.0f) {
+                intakeThrottlePrev_ = effThrottle;
+                intakeRpmPrev_ = rpm_;
+                const float cylFactor = (localCylinders_ == 1) ? 0.88f :
+                                        (localCylinders_ == 2) ? 0.96f :
+                                        (localCylinders_ <= 4) ? 1.08f : 1.18f;
+                const float helmHz = clampf((115.0f + 78.0f * rpmNormClamped) * cylFactor,
+                                            95.0f, 260.0f);
+                const float helmGainDb = 5.5f + 7.5f * effThrottle;
+                intakeHelmholtz_.setPeaking(helmHz, 3.0f, helmGainDb, sr);
+
+                const float formantHz = clampf(390.0f + 340.0f * effThrottle + 120.0f * rpmNormClamped,
+                                               360.0f, 880.0f);
+                const float formantGainDb = 2.0f + 6.0f * effThrottle;
+                intakeFormant_.setPeaking(formantHz, 1.9f, formantGainDb, sr);
+            }
 
             const float popLpHz = 420.0f * std::pow(1800.0f / 420.0f, smoothedBackfireTone_);
             popLpCoef_ = onePoleLpCoef(popLpHz, sr);
@@ -1111,6 +1297,27 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         const float gateTarget = sparkAllowed ? 1.0f : (isOverRevAudio ? 0.65f : 0.0f);
         sparkGateSmooth_ += sparkGateSmoothCoef_ * (gateTarget - sparkGateSmooth_);
 
+        // Lift-off detection & air-column rebound thud (zero allocation, smooth envelope).
+        if (liftThudCooldown_ > 0.0f) liftThudCooldown_ = std::max(0.0f, liftThudCooldown_ - dt);
+        liftLoadMemory_ = std::max(smoothedThrottle_, liftLoadMemory_ * liftLoadMemoryDecay_);
+        if (!(liftLoadMemory_ == liftLoadMemory_)) liftLoadMemory_ = 0.0f;
+        if (smoothedThrottle_ > 0.12f) liftOffLatched_ = false;
+        if (!liftOffLatched_ && prevRenderThrottle_ > 0.045f && smoothedThrottle_ <= 0.045f &&
+            ignitionEnabled && rpm_ > localIdleRpm_ + 550.0f && liftLoadMemory_ > 0.12f &&
+            liftThudCooldown_ <= 0.0f) {
+            const float load = clampf(liftLoadMemory_, 0.0f, 1.0f);
+            const float rev = clampf((rpm_ - localIdleRpm_) / 7000.0f, 0.25f, 1.0f);
+            const float strength = load * rev;
+            liftThudEnv_ = std::max(liftThudEnv_, 0.16f + 0.24f * strength);
+            liftThudPuffEnv_ = std::max(liftThudPuffEnv_, 0.14f + 0.20f * strength);
+            liftThudFreqHz_ =
+                    clampf(localExhaustFreqHz_ * 0.76f * (0.88f + 0.12f * rpmNormClamped), 58.0f, 108.0f);
+            liftThudPhase_ = 0.0f;
+            liftThudCooldown_ = 0.30f;
+            liftOffLatched_ = true;
+        }
+        prevRenderThrottle_ = smoothedThrottle_;
+
         // Separate combustion (stops when ignition OFF) vs mechanical/pumping (continues while spinning).
         const float combustTarget = (ignitionEnabled && rpm_ > 30.0f) ? 1.0f : 0.0f;
         combustMix_ += combustMixCoef_ * (combustTarget - combustMix_);
@@ -1125,7 +1332,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         const double prevAngle = crankAngle_;
         double curAngle = prevAngle +
                           (static_cast<double>(rpm_) * static_cast<double>(speedRipple) / 60.0) *
-                                  static_cast<double>(kCycleDeg) * static_cast<double>(dt);
+                                  (static_cast<double>(kCycleDeg) * 0.5) * static_cast<double>(dt);
         if (curAngle >= static_cast<double>(kCycleDeg)) {
             curAngle = std::fmod(curAngle, static_cast<double>(kCycleDeg));
         }
@@ -1146,6 +1353,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
 
         float perCylCombust = 0.0f;
         float perCylMotoring = 0.0f;
+        float perCylIntake = 0.0f;
         float valveOpenSum = 0.0f;
         float fired = 0.0f;
         const int activeCyls = (localAngleCount_ > 0) ? localAngleCount_ : localCylinders_;
@@ -1165,7 +1373,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             }
             if (crossed) {
                 fired += 1.0f;
-                cylJitter_[i] = 0.90f + 0.20f * (static_cast<float>(nextLcg() & 0xFFu) / 255.0f);
+                cylJitter_[i] = 0.80f + 0.40f * (static_cast<float>(nextLcg() & 0xFFu) / 255.0f);
             }
 
             const float relDeg = wrap720(static_cast<float>(curAngle) - fireAngle);
@@ -1182,14 +1390,34 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
                 const float envWin = std::sin(u * kPi);
                 const float rawTbl = lookupCombustion(std::pow(u, crispPow));
                 const float cylGain = cylAsym_[i & 7] * cylJitter_[i];
-                // Subtle cylinder-synced harmonic shimmer scaled with highRpmHowl & RPM.
-                const float howlAmt = smoothedHighRpmHowl_ * rpmNormClamped * (localCylinders_ == 1 ? 0.14f : 0.36f);
+                // Frequency-guarded harmonic shimmer (prevents shrill 3kHz whistle on 5-6 cyl high RPM).
+                const float cylHowlGain = (localCylinders_ == 1) ? 0.12f :
+                                          (localCylinders_ <= 3) ? 0.24f :
+                                          (localCylinders_ == 4) ? 0.22f :
+                                          (localCylinders_ == 5) ? 0.16f : 0.13f;
+                const float shimmerHz = (rpm_ / 60.0f) * (360.0f / pulseWindowDeg) * 3.0f;
+                const float shimmerFade = clampf((1500.0f - shimmerHz) / 600.0f, 0.0f, 1.0f);
+                const float howlAmt = smoothedHighRpmHowl_ * rpmNormClamped * cylHowlGain * shimmerFade * 0.60f;
                 const float shimmer = std::sin(kTwoPi * u * 3.0f) * envWin * howlAmt;
                 perCylCombust += (rawTbl * envWin + shimmer) * cylGain;
 
                 // Air compression/vent pumping pulse (alive even when ignition is OFF!).
-                perCylMotoring += (std::sin(u * kTwoPi) * envWin * 0.65f + envWin * envWin * 0.35f) *
+                // Pressure-puff shape avoids a dominant pitch-tracked sine during DFCO.
+                perCylMotoring += (envWin * envWin * 0.62f + envWin * 0.26f +
+                                   std::sin(u * kTwoPi) * envWin * 0.12f) *
                                   cylAsym_[i & 7];
+            }
+
+            // Intake valve opening pulse (360 deg offset from combustion in 4-stroke cycle).
+            const float inDeg = wrap720(relDeg - 360.0f);
+            constexpr float kIntakeWinDeg = 180.0f;
+            if (inDeg < kIntakeWinDeg) {
+                const float iu = inDeg / kIntakeWinDeg;
+                const float inWin = std::sin(iu * kPi);
+                // Smooth asymmetric suction pulse + subtle 2nd harmonic runner bark.
+                perCylIntake += (inWin * inWin * 0.72f +
+                                 std::sin(kTwoPi * iu * 2.0f) * inWin * 0.16f) *
+                                cylAsym_[i & 7];
             }
         }
         const float valveOpen = clampf(valveOpenSum * 0.85f, 0.0f, 1.0f);
@@ -1209,8 +1437,18 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             }
             thumpEnv_ = std::min(thumpEnv_ + 0.72f * f * ampJitter, 1.25f);
             thumpFreqHz_ = (localCylinders_ == 1)
-                                   ? (72.0f + 58.0f * rpmNormClamped)
-                                   : (92.0f + 130.0f * rpmNormClamped);
+                                   ? (68.0f + 26.0f * rpmNormClamped)
+                                   : (82.0f + 38.0f * rpmNormClamped);
+
+            // Trigger deterministic canister low-end boom pulse (replaces windy white noise).
+            if (localCylinders_ <= 2 || canisterEnv_ < 0.28f) {
+                canisterPhase_ = 0.0f;
+            }
+            canisterEnv_ = std::min(canisterEnv_ + 0.68f * f * ampJitter, 1.20f);
+            canisterFreqHz_ = clampf(localExhaustFreqHz_ * (0.95f + 0.28f * rpmNormClamped), 92.0f, 168.0f);
+            canisterPunchPhase_ = 0.0f;
+            canisterPunchEnv_ = std::min(canisterPunchEnv_ + 0.85f * f * ampJitter, 1.35f);
+            canisterPunchFreqHz_ = clampf(195.0f + 290.0f * rpmNormClamped, 195.0f, 485.0f);
 
             crackEnv_ = std::min(crackEnv_ + 0.65f * f * ampJitter, 1.15f);
             flowPulseEnv_ = std::min(flowPulseEnv_ + 0.85f * f, 1.15f);
@@ -1266,17 +1504,27 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
                 (0.28f + 0.72f * sparkGateSmooth_);
         const float flowSig = flowLpState_ * flowAmp;
 
-        // Airbox intake roar (follows throttle & per-cylinder pulse).
+        // Physics-based airbox intake roar:
+        // Deterministic intake-valve pulse excites Helmholtz cavity + runner formant;
+        // broadband throttle turbulence stays a subtle edge rather than white-noise rush.
         const float intakeRaw = nextNoise();
         intakeHpState_ = intakeHpCoef_ * (intakeHpState_ + intakeRaw - intakeHpPrevIn_);
         intakeHpPrevIn_ = intakeRaw;
         intakeLpState_ += intakeLpCoef_ * (intakeHpState_ - intakeLpState_);
         if (!(intakeLpState_ == intakeLpState_)) intakeLpState_ = 0.0f;
+        const float intakePulseSrc = perCylIntake * cylNorm * 0.85f;
+        const float noiseEdgeGain = 0.12f + 0.14f * (1.0f - effThrottle);
+        const float intakeExc = intakePulseSrc +
+                                intakeLpState_ * noiseEdgeGain * (0.30f + 0.70f * flowPulseEnv_);
+        float intakeRes = intakeHelmholtz_.process(intakeExc);
+        intakeRes = intakeFormant_.process(intakeRes);
+        const float intakeThrottleCurve = effThrottle * 0.62f + effThrottle * effThrottle * 0.38f;
+        // High-RPM closed-throttle overrun still draws strong vacuum pulses through the airbox.
+        const float overrunIntakeLift = dfcoMix_ * (0.28f * rpmNormClamped);
         const float intakeAmp =
-                smoothedIntakeRoar_ * (effThrottle * effThrottle * 0.58f + effThrottle * 0.16f) *
-                (0.20f + 0.80f * flowPulseEnv_) * (0.30f + 0.70f * rpmNormClamped) *
-                (0.30f + 0.70f * combustMix_);
-        const float intakeSig = intakeLpState_ * intakeAmp;
+                smoothedIntakeRoar_ * (0.22f + 0.78f * intakeThrottleCurve + overrunIntakeLift) *
+                (0.45f + 0.35f * rpmNormClamped) * (0.40f + 0.60f * combustMix_);
+        const float intakeSig = fastTanh(intakeRes * 1.15f) * intakeAmp;
 
         // 1st-order crank reciprocating vibration (retained on 1-cyl too!) & 0.5-order rumble.
         const float crankFreq = rpm_ / 60.0f;
@@ -1288,66 +1536,146 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         if (subOctavePhase_ >= 1.0f) subOctavePhase_ -= std::floor(subOctavePhase_);
         const float subSine = std::sin(kTwoPi * subOctavePhase_);
 
-        const float mechOrderAmt = (localCylinders_ == 1) ? 0.28f :
-                                   (localCylinders_ == 2) ? 0.18f : 0.10f;
+        const float mechOrderAmt = (localCylinders_ == 1) ? 0.14f :
+                                   (localCylinders_ == 2) ? 0.11f : 0.08f;
         const float mechOrderWave = (crankSine * 0.65f + subSine * 0.35f) * mechOrderAmt;
 
-        const float loadScale = 0.50f + 0.50f * effThrottle;
+        // High-vacuum intake-manifold airflow turbulence (broadband, low modulation depth).
+        const float vacRaw = nextNoise();
+        vacHpState_ = vacHpCoef_ * (vacHpState_ + vacRaw - vacHpPrevIn_);
+        vacHpPrevIn_ = vacRaw;
+        vacLpState_ += vacLpCoef_ * (vacHpState_ - vacLpState_);
+        if (!(vacLpState_ == vacLpState_)) vacLpState_ = 0.0f;
+        vacLp2State_ += vacLpCoef_ * (vacLpState_ - vacLp2State_);
+        if (!(vacLp2State_ == vacLp2State_)) vacLp2State_ = 0.0f;
+        vacPulseSmooth_ += vacPulseSmoothCoef_ * (flowPulseEnv_ - vacPulseSmooth_);
+        if (!(vacPulseSmooth_ == vacPulseSmooth_)) vacPulseSmooth_ = 0.0f;
+        // Tamed low-mid vacuum air pumping (eliminates loud wind-noise rush after full lift-off).
+        const float vacMod = 0.55f + 0.45f * clampf(vacPulseSmooth_, 0.0f, 1.2f);
+        const float vacTurbulence = vacLp2State_ * dfcoMix_ *
+                                    (0.32f + 0.25f * smoothedIntakeRoar_) *
+                                    (0.35f + 0.65f * rpmNormClamped) * 0.18f * vacMod;
+
+        const float loadScale = 0.62f + 0.38f * effThrottle;
         const float driveGain = 1.05f + 0.65f * effThrottle;
-        const float rpmGain = 0.74f + 0.34f * rpmNormClamped;
+        const float rpmGain = 0.85f + 0.15f * rpmNormClamped;
+        // Retain lively exhaust blowdown & combustion grain during DFCO overrun.
+        const float fuelScale = 1.0f - 0.42f * dfcoMix_;
+        const float crackDfcoScale = 1.0f - 0.45f * dfcoMix_;
 
         // Active combustion excitation (per-cylinder voice sum dominates!).
         float combustExcitation = 0.0f;
         if (combustMix_ > 0.0005f) {
             const float pulseDrive = fastTanh(ignitionSmooth_ * driveGain) * 0.52f;
-            const float cylVoiceSig = perCylCombust * cylNorm * 0.92f;
+            const float cylVoiceSig = perCylCombust * cylNorm * 0.96f;
             const float thumpAmt = (localCylinders_ == 1) ? 0.58f :
-                                   (localCylinders_ == 2) ? 0.44f : 0.26f;
+                                   (localCylinders_ == 2) ? 0.46f : 0.30f;
             combustExcitation = ((cylVoiceSig + pulseDrive + thumpWave * thumpAmt +
-                                  crackSig + mechOrderWave) *
+                                  crackSig * crackDfcoScale + mechOrderWave) *
                                          loadScale * rpmGain * sparkGateSmooth_ +
-                                 flowSig * 0.90f +
-                                 intakeSig * 1.15f) *
-                                combustMix_;
+                                 flowSig * 0.80f * crackDfcoScale) *
+                                combustMix_ * fuelScale;
         }
 
-        // Motoring / ignition-off pumping sound (keeps breathing as RPM coasts down!).
+        // Motoring / ignition-off / DFCO pumping sound (keeps breathing as RPM coasts down!).
         float motoringExcitation = 0.0f;
         if (motoringMix_ > 0.0005f) {
             const float motorRpmScale = clampf((rpm_ - 60.0f) / 4500.0f, 0.0f, 1.0f);
-            const float rawMotor = perCylMotoring * cylNorm * 0.80f + mechOrderWave * 0.65f;
+            // Audible muffled pumping when ignition is off; DFCO keeps rhythmic pumping alive.
+            const float rawMotor = perCylMotoring * cylNorm * 0.92f +
+                                   mechOrderWave * 0.18f * (1.0f - 0.45f * dfcoMix_);
             motoringLpState_ += motoringLpCoef_ * (rawMotor - motoringLpState_);
             if (!(motoringLpState_ == motoringLpState_)) motoringLpState_ = 0.0f;
-            // Audible muffled pumping when ignition is off; subtle blend when coasting.
-            const float offBoost = (1.0f - combustMix_) * 0.78f + 0.14f;
-            motoringExcitation = motoringLpState_ * offBoost * (0.28f + 0.72f * motorRpmScale) *
+            const float offBoost = (1.0f - combustMix_) * 1.05f +
+                                   0.18f * (1.0f - dfcoMix_) + 0.38f * dfcoMix_;
+            motoringExcitation = motoringLpState_ * offBoost * (0.30f + 0.70f * motorRpmScale) *
                                  motoringMix_;
         }
 
-        const float cleanExcitation = preExhaustDc_.process(combustExcitation + motoringExcitation);
+        // Lift-off transient: damped air-column rebound + short broadband puff.
+        liftThudPhase_ += liftThudFreqHz_ * dt;
+        if (liftThudPhase_ >= 1.0f) liftThudPhase_ -= std::floor(liftThudPhase_);
+        const float thudWave =
+                (std::sin(kTwoPi * liftThudPhase_) +
+                 0.16f * std::sin(2.0f * kTwoPi * liftThudPhase_)) * liftThudEnv_;
+        liftThudEnv_ *= liftThudDecay_;
+
+        const float liftPuffRaw = nextNoise();
+        liftPuffHpState_ = liftPuffHpCoef_ * (liftPuffHpState_ + liftPuffRaw - liftPuffHpPrevIn_);
+        liftPuffHpPrevIn_ = liftPuffRaw;
+        liftPuffLpState_ += liftPuffLpCoef_ * (liftPuffHpState_ - liftPuffLpState_);
+        if (!(liftPuffLpState_ == liftPuffLpState_)) liftPuffLpState_ = 0.0f;
+        const float liftPuffWave = liftPuffLpState_ * liftThudPuffEnv_;
+        liftThudPuffEnv_ *= liftThudPuffDecay_;
+
+        const float liftThudDrive = thudWave * 0.14f + liftPuffWave * 0.38f;
+        const float cleanExcitation =
+                preExhaustDc_.process(combustExcitation + motoringExcitation + liftThudDrive +
+                                      vacTurbulence * 0.65f);
 
         // Gentle AM combustion turbulence (kept low to eliminate multi-cyl fizz).
         const float turbRaw = nextNoise() * flowPulseEnv_ * (0.35f + 0.65f * effThrottle);
         turbLpState_ += 0.14f * (turbRaw - turbLpState_);
         if (!(turbLpState_ == turbLpState_)) turbLpState_ = 0.0f;
         const float amCombustNoise =
-                turbLpState_ * (0.04f + 0.06f * smoothedCombustionCrispness_) * combustMix_ * sparkGateSmooth_;
+                turbLpState_ * (0.04f + 0.06f * smoothedCombustionCrispness_) *
+                combustMix_ * sparkGateSmooth_ * crackDfcoScale;
 
         // Engine-block structural rumble bypass (~215 Hz LP, alive on motoring too).
-        const float blockSrc = perCylCombust * cylNorm * 0.45f * combustMix_ +
-                               motoringLpState_ * 0.35f +
-                               crankSine * 0.35f;
+        const float blockSrc = perCylCombust * cylNorm * 0.48f * combustMix_ * fuelScale +
+                               motoringLpState_ * 0.42f * (1.0f - 0.35f * dfcoMix_) +
+                               crankSine * 0.16f * (1.0f - 0.45f * dfcoMix_);
         blockLpState_ += blockLpCoef_ * (blockSrc - blockLpState_);
         if (!(blockLpState_ == blockLpState_)) blockLpState_ = 0.0f;
-        const float blockRumble = blockLpState_ * (0.16f + 0.16f * smoothedExhaustBass_) *
-                                  (0.45f + 0.55f * loadScale) * motoringMix_;
+        const float blockRumble = blockLpState_ * (0.20f + 0.22f * smoothedExhaustBass_) *
+                                  (0.48f + 0.52f * loadScale) *
+                                  (1.0f + 0.55f * rpmNormClamped) * motoringMix_;
+
+        // ---- Deterministic straight-through canister boom (zero wind noise floor) ----
+        const float canisterTau = clampf(firingInterval * (localCylinders_ <= 2 ? 0.32f : 0.45f),
+                                         0.0020f, 0.0110f);
+        canisterEnv_ *= std::exp(-dt / canisterTau);
+        canisterPhase_ += canisterFreqHz_ * dt;
+        if (canisterPhase_ >= 1.0f) canisterPhase_ -= std::floor(canisterPhase_);
+        const float cp = kTwoPi * canisterPhase_;
+        const float canisterTone = (0.64f * std::sin(cp) +
+                                    0.28f * std::sin(2.0f * cp) +
+                                    0.12f * std::sin(3.0f * cp)) * canisterEnv_;
+        // Very subtle AM-gated exhaust grit (never broadband rushing wind).
+        canisterGritLp_ += 0.12f * (nextNoise() * flowPulseEnv_ - canisterGritLp_);
+        if (!(canisterGritLp_ == canisterGritLp_)) canisterGritLp_ = 0.0f;
+        const float boomDfcoFloor = 1.0f - 0.42f * dfcoMix_;
+        const float boomRpmScale = 0.85f + 0.65f * rpmNormClamped;
+        const float boomGain = (0.28f + 0.44f * smoothedExhaustBass_) *
+                               (0.62f + 0.38f * effThrottle) * boomDfcoFloor *
+                               boomRpmScale * (0.35f + 0.65f * combustMix_);
+        // 180-550 Hz short combustion impact punch cuts through high-RPM masking above 5,000 RPM.
+        const float punchTau = clampf(firingInterval * 0.24f, 0.0012f, 0.0045f);
+        canisterPunchEnv_ *= std::exp(-dt / punchTau);
+        canisterPunchPhase_ += canisterPunchFreqHz_ * dt;
+        if (canisterPunchPhase_ >= 1.0f) canisterPunchPhase_ -= std::floor(canisterPunchPhase_);
+        const float punchWave = std::sin(kTwoPi * canisterPunchPhase_) * canisterPunchEnv_;
+        const float punchBoost = 0.35f + 0.65f * clampf((rpm_ - 3500.0f) / 6500.0f, 0.0f, 1.0f);
+        const float canisterPunch = punchWave * punchBoost * (0.28f + 0.32f * smoothedExhaustBass_) *
+                                    (0.55f + 0.45f * effThrottle) * combustMix_ * boomDfcoFloor;
+
+        const float canisterBoom =
+                warmExhaustShape(canisterTone + canisterGritLp_ * 0.08f, 0.30f) * boomGain;
+
+        // ---- Smooth clutch-cut dip during gear shift gap (~10 ms ramp, no hard click) ----
+        const float shiftDipTarget = (clutchCutTimer_ > 0.0f) ? 0.48f : 1.0f;
+        shiftDipGain_ += (shiftDipTarget - shiftDipGain_) * std::min(1.0f, 100.0f * dt);
 
         // ---- Exhaust DSP ----
         const float wet = exhaust_.process(cleanExcitation + amCombustNoise, valveOpen);
         const float openScale = 0.62f + 0.48f * localExhaustOpenness_;
         const float popDuck = 1.0f - 0.26f * clampf(popEnv_, 0.0f, 1.0f);
+        // Route airbox intake, canister boom & mid-bass punch directly to preMaster.
         float preMaster = ((wet * exhaust_.wetMix() + cleanExcitation * exhaust_.dryMix()) * openScale +
-                           blockRumble) * popDuck;
+                           blockRumble + intakeSig * 0.44f + canisterBoom * 0.44f +
+                           canisterPunch * 0.36f) *
+                          shiftDipGain_ * popDuck +
+                          thudWave * 0.04f + liftPuffWave * 0.05f + vacTurbulence * 0.10f;
 
         // ---- Backfire / overrun pops ----
         if (popHoldSamples_ > 0) --popHoldSamples_;
@@ -1392,7 +1720,27 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         popCrackEnv_ *= popCrackDecay_;
 
         // ---- Master DC blocker + clean soft clip ----
-        const float dcBlocked = masterDc_.process(preMaster);
+        // ---- Dog-ring gearbox engagement clunk ("pah/thunk"), bypasses exhaust DSP ----
+        float clunkSig = 0.0f;
+        if (clunkEnv_ > 0.001f || clunkNoiseEnv_ > 0.001f) {
+            clunkFreqHz_ += (95.0f - clunkFreqHz_) * (dt * 42.0f);
+            clunkPhase_ += clunkFreqHz_ * dt;
+            if (clunkPhase_ >= 1.0f) clunkPhase_ -= std::floor(clunkPhase_);
+            const float clunkBody = std::sin(kTwoPi * clunkPhase_) * clunkEnv_;
+            const float cRaw = nextNoise();
+            clunkHpState_ = clunkHpCoef_ * (clunkHpState_ + cRaw - clunkHpPrevIn_);
+            clunkHpPrevIn_ = cRaw;
+            clunkLpState_ += clunkLpCoef_ * (clunkHpState_ - clunkLpState_);
+            if (!(clunkLpState_ == clunkLpState_)) clunkLpState_ = 0.0f;
+            const float clunkSnap = clunkLpState_ * clunkNoiseEnv_ * 0.72f;
+            clunkSig = fastTanh((clunkBody * 0.95f + clunkSnap) * 1.20f) * 0.22f * clunkGain_;
+            clunkEnv_ *= clunkEnvDecay_;
+            clunkNoiseEnv_ *= clunkNoiseDecay_;
+        }
+
+        // Mix gearbox clunk BEFORE masterEarTilt_ so it sits inside the same acoustic body.
+        const float tilted = masterEarTilt_.process(preMaster + clunkSig);
+        const float dcBlocked = masterDc_.process(tilted);
         const float mixed = fastTanh(dcBlocked * masterMakeupGain_);
         const float outSample = clampf(mixed * smoothedGain_, -1.0f, 1.0f);
 
@@ -1435,6 +1783,8 @@ void EngineSynth::readTelemetry(float* out) const noexcept {
         out[kTelemetryWaveformOffset + i] = v;
     }
 }
+
+
 
 ```
 
@@ -1558,6 +1908,8 @@ private:
     ExhaustDsp exhaust_;
     DcBlocker preExhaustDc_;
     DcBlocker masterDc_;
+    Biquad masterEarTilt_;
+    float masterEarTiltDb_ = -3.8f;
 
     uint32_t lastConfigVersion_ = 0xFFFFFFFFu;
     int localCylinders_ = 4;
@@ -1625,6 +1977,9 @@ private:
     bool lastShiftWasDownshift_ = false;
     float shiftTargetRpm_ = 0.0f;
     float shiftTargetTimer_ = 0.0f;
+    float clutchCutTimer_ = 0.0f;
+    float clutchCutDuration_ = 0.050f;
+    float shiftDipGain_ = 1.0f;
     float autoBlipTimer_ = 0.0f;
     float autoBlipDuration_ = 0.12f;
     float autoBlipPeak_ = 0.72f;
@@ -1683,6 +2038,10 @@ private:
     float intakeHpCoef_ = 0.88f;
     float intakeLpState_ = 0.0f;
     float intakeLpCoef_ = 0.30f;
+    Biquad intakeHelmholtz_;
+    Biquad intakeFormant_;
+    float intakeThrottlePrev_ = -1.0f;
+    float intakeRpmPrev_ = -1.0f;
 
     float crankSinePhase_ = 0.0f;
     float subOctavePhase_ = 0.0f;
@@ -1703,6 +2062,60 @@ private:
     int multiPopDelay_ = 0;
     int multiPopCount_ = 0;
 
+    // DFCO / overrun acoustics (audio-thread only).
+    bool dfcoActive_ = false;
+    float dfcoDelayTimer_ = 0.0f;
+    float dfcoMix_ = 0.0f;
+    float dfcoAttackCoef_ = 0.002f;
+    float dfcoReleaseCoef_ = 0.0007f;
+    float prevRenderThrottle_ = 0.0f;
+    float liftLoadMemory_ = 0.0f;
+    float liftLoadMemoryDecay_ = 0.99995f;
+    bool liftOffLatched_ = false;
+    float liftThudEnv_ = 0.0f;
+    float liftThudPhase_ = 0.0f;
+    float liftThudFreqHz_ = 86.0f;
+    float liftThudDecay_ = 0.9998f;
+    float liftThudCooldown_ = 0.0f;
+    float liftThudPuffEnv_ = 0.0f;
+    float liftThudPuffDecay_ = 0.9994f;
+    float liftPuffHpPrevIn_ = 0.0f;
+    float liftPuffHpState_ = 0.0f;
+    float liftPuffHpCoef_ = 0.97f;
+    float liftPuffLpState_ = 0.0f;
+    float liftPuffLpCoef_ = 0.08f;
+    float vacHpPrevIn_ = 0.0f;
+    float vacHpState_ = 0.0f;
+    float vacHpCoef_ = 0.97f;
+    float vacLpState_ = 0.0f;
+    float vacLp2State_ = 0.0f;
+    float vacLpCoef_ = 0.13f;
+    float vacPulseSmooth_ = 0.0f;
+    float vacPulseSmoothCoef_ = 0.002f;
+
+    // Straight-through absorptive canister boom (deterministic firing-pulse resonator, zero wind floor).
+    float canisterPhase_ = 0.0f;
+    float canisterEnv_ = 0.0f;
+    float canisterFreqHz_ = 112.0f;
+    float canisterGritLp_ = 0.0f;
+    float canisterPunchPhase_ = 0.0f;
+    float canisterPunchEnv_ = 0.0f;
+    float canisterPunchFreqHz_ = 240.0f;
+
+    // Gearbox dog-ring engagement clunk ("pah/thunk", strongest on N->1).
+    float clunkEnv_ = 0.0f;
+    float clunkEnvDecay_ = 0.9990f;
+    float clunkPhase_ = 0.0f;
+    float clunkFreqHz_ = 155.0f;
+    float clunkNoiseEnv_ = 0.0f;
+    float clunkNoiseDecay_ = 0.995f;
+    float clunkHpPrevIn_ = 0.0f;
+    float clunkHpState_ = 0.0f;
+    float clunkHpCoef_ = 0.85f;
+    float clunkLpState_ = 0.0f;
+    float clunkLpCoef_ = 0.34f;
+    float clunkGain_ = 1.0f;
+
     uint32_t lcgState_ = 0x12345678u;
     float masterMakeupGain_ = 1.80f;
 
@@ -1711,6 +2124,8 @@ private:
     float decimateAccum_ = 0.0f;
     uint32_t localWaveWrite_ = 0;
 };
+
+
 
 ```
 
@@ -1824,7 +2239,7 @@ void ExhaustDsp::prepare(int32_t sampleRate) noexcept {
         combs_[c].buffer.assign(static_cast<size_t>(bufSize_), 0.0f);
         combs_[c].writeIdx = 0;
         combs_[c].lpState = 0.0f;
-        combs_[c].delaySamples = kMinDelaySamples;
+        combs_[c].delaySamples = static_cast<float>(kMinDelaySamples);
     }
 
     headerEq_.reset();
@@ -1837,14 +2252,18 @@ void ExhaustDsp::prepare(int32_t sampleRate) noexcept {
     smoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.018f * static_cast<float>(sampleRate_))), 0.0f, 1.0f);
 
     currentEffectiveFreq_ = -1.0f;
+    trackedFreq_ = -1.0f;
+    overrun_ = 0.0f;
+    lastTubeSum_ = 0.0f;
     updated_ = false;
 
-    setParams(118.0f, 0.58f, 0.72f, 4, 0.72f, 0.60f, 0.0f, 0.60f, 0.0f);
+    setParams(118.0f, 0.58f, 0.72f, 4, 0.72f, 0.60f, 0.0f, 0.60f, 0.0f, 0.0f);
 }
 
 void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cylinders,
                            float howl, float bass, float rpmNorm,
-                           float thickness, float throttle) noexcept {
+                           float thickness, float throttle, float overrun,
+                           float rpm) noexcept {
     const float f = clampf(freqHz, 55.0f, 200.0f);
     const float r = clampf(resonance, 0.0f, 1.0f);
     const float o = clampf(openness, 0.0f, 1.0f);
@@ -1853,71 +2272,96 @@ void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cy
     const float rn = clampf(rpmNorm, 0.0f, 1.0f);
     const float th = clampf(thickness, 0.0f, 1.0f);
     const float tr = clampf(throttle, 0.0f, 1.0f);
+    const float ov = clampf(overrun, 0.0f, 1.0f);
     const int cyl = clampi(cylinders, 1, 6);
     const float sr = static_cast<float>(sampleRate_);
+    overrun_ = ov;
 
     // Dynamic exhaust-gas temperature compensation (c ~ 331.3 * sqrt(1 + T/273.15)):
     // ~300C idle/coast (~480 m/s) -> ~580C WOT high RPM (~575 m/s), ~+18% resonance shift.
-    const float tempShift = 1.0f + 0.18f * clampf(0.55f * rn + 0.45f * tr, 0.0f, 1.0f);
+    // On overrun, converge the shift toward the base pipe frequency instead of chasing falling RPM.
+    const float tempShift = 1.0f + 0.18f * clampf(0.55f * rn + 0.45f * tr, 0.0f, 1.0f) *
+                                           (1.0f - 0.78f * ov);
     const float effFreq = clampf(f * tempShift, 55.0f, 260.0f);
 
-    // Keep feedback restrained on higher cylinder counts so pulses never smear into hiss.
-    float cylFbScale = 0.72f;
-    float cylWetScale = 0.78f;
+    // Keep feedback & howl restrained on higher cylinder counts to prevent harsh piercing hiss.
+    float cylFbScale = 0.70f;
+    float cylWetScale = 0.76f;
     float cylDryBoost = 0.0f;
-    float cylHowlScale = 1.0f;
+    float cylHowlScale = 0.78f;
     if (cyl == 1) {
         cylFbScale = 0.28f;
         cylWetScale = 0.44f;
-        cylDryBoost = 0.34f;
+        cylDryBoost = 0.40f;
         cylHowlScale = 0.52f;
     } else if (cyl == 2) {
-        cylFbScale = 0.50f;
-        cylWetScale = 0.62f;
-        cylDryBoost = 0.20f;
-        cylHowlScale = 0.74f;
+        cylFbScale = 0.48f;
+        cylWetScale = 0.60f;
+        cylDryBoost = 0.28f;
+        cylHowlScale = 0.70f;
     } else if (cyl == 3) {
-        cylFbScale = 0.64f;
+        cylFbScale = 0.60f;
+        cylWetScale = 0.72f;
+        cylDryBoost = 0.20f;
+        cylHowlScale = 0.80f;
+    } else if (cyl == 5) {
+        cylFbScale = 0.58f;
         cylWetScale = 0.74f;
-        cylDryBoost = 0.10f;
-        cylHowlScale = 0.90f;
+        cylDryBoost = 0.16f;
+        cylHowlScale = 0.60f;
+    } else if (cyl >= 6) {
+        cylFbScale = 0.54f;
+        cylWetScale = 0.72f;
+        cylDryBoost = 0.16f;
+        cylHowlScale = 0.50f;
+    } else {
+        cylDryBoost = 0.18f;
     }
 
     const float baseFb = 0.05f + r * 0.78f;
     targetFreq_ = effFreq;
-    targetFeedback_ = clampf(baseFb * cylFbScale, 0.0f, kMaxFeedback);
+    targetFeedback_ = clampf(baseFb * cylFbScale * (1.0f - 0.22f * ov), 0.0f, kMaxFeedback);
 
-    // Waveguide loop damping controlled cleanly by openness (muffled wool <-> open tube).
-    const float loopLpHz = 420.0f * std::pow(5400.0f / 420.0f, clampf(o * 0.85f + rn * 0.15f, 0.0f, 1.0f));
+    // Waveguide loop damping: openness opens the tube; overrun automatically converges brightness.
+    const float loopSrc = clampf(o * 0.96f + rn * 0.04f, 0.0f, 1.0f);
+    const float loopLpHz = 420.0f * std::pow(5400.0f / 420.0f, loopSrc * (1.0f - 0.58f * ov));
     targetDampCoef_ = std::max(onePoleCoef(loopLpHz, sr), 0.015f);
 
-    targetGain_ = 0.68f + o * 0.74f;
-    targetWetMix_ = clampf((0.24f + r * 0.64f) * cylWetScale, 0.12f, 0.84f);
-    targetDryMix_ = clampf((0.78f - r * 0.28f) + cylDryBoost * 0.28f, 0.28f, 0.90f);
+    targetGain_ = (0.68f + o * 0.74f) * (1.0f - 0.14f * ov);
+    targetWetMix_ = clampf((0.24f + r * 0.64f) * cylWetScale * (1.0f - 0.18f * ov), 0.10f, 0.84f);
+    targetDryMix_ = clampf((0.78f - r * 0.28f) + cylDryBoost * 0.28f + 0.10f * ov, 0.28f, 0.94f);
 
     // 1. Header primary pipe resonance peaking EQ (stronger & clearly tied to effFreq).
-    headerEq_.setPeaking(effFreq * 2.0f, 2.0f, 3.0f + r * 6.5f, sr);
+    headerEq_.setPeaking(effFreq * 2.0f, 2.0f, (3.0f + r * 6.5f) * (1.0f - 0.35f * ov), sr);
 
-    // 2. Phone-audible bass body Low-Shelf shifted slightly higher (135..240 Hz).
-    const float shelfDb = -3.0f + b * 12.5f - rn * 1.5f;
-    bodyShelf_.setLowShelf(clampf(effFreq * 1.35f, 130.0f, 240.0f), shelfDb, 0.82f, sr);
+    // 2. Low-mid body Low-Shelf: stays anchored at high RPM instead of thinning out.
+    const float shelfDb = -1.5f + b * 12.5f + rn * 4.5f - 1.0f * ov;
+    bodyShelf_.setLowShelf(clampf(effFreq * 1.90f, 180.0f, 340.0f), shelfDb + 1.5f, 0.78f, sr);
 
-    // 3. Mid-pipe chest roar peaking EQ (380..540 Hz).
-    const float chestFreq = 380.0f + 160.0f * rn;
-    chestPeak_.setPeaking(chestFreq, 1.25f, 2.0f + b * 4.5f, sr);
+    // 3. Dynamic firing-fundamental chest roar peaking EQ (220..680 Hz body support).
+    const float firingHz = (rpm > 100.0f) ? (rpm * static_cast<float>(cyl) / 120.0f)
+                                          : (effFreq * 1.5f);
+    const float chestFreq = clampf(firingHz * 0.95f, 220.0f, 680.0f);
+    const float chestDb = (3.5f + b * 5.2f + 3.2f * rn) * (1.0f - 0.20f * ov);
+    chestPeak_.setPeaking(chestFreq, 1.05f, chestDb, sr);
 
-    // 4. Dynamic metallic high-RPM howl peaking EQ (moderate Q/gain to avoid amplifying hiss).
-    const float howlFreq = 1050.0f + 1450.0f * rn;
-    const float howlDb = (h * cylHowlScale) * (1.5f + 7.5f * rn * rn + 1.5f * rn);
-    howlPeak_.setPeaking(howlFreq, 1.9f, howlDb, sr);
+    // 4. Warm straight-through roar peaking EQ (absorptive packing tames harsh >1.5kHz fizz).
+    const float howlFreq = 850.0f + 550.0f * rn;
+    const float howlDb = (h * cylHowlScale) * (0.3f + 1.0f * rn) *
+                         (1.0f - 0.65f * ov);
+    howlPeak_.setPeaking(howlFreq, 1.05f, howlDb, sr);
 
-    // 5. High-shelf brightness tilt for toneThickness (distinct from pipeLp_ openness!).
-    const float tiltDb = -7.5f + th * 13.0f;
+    // 5. High-shelf brightness tilt for toneThickness (tamed top boost, smooth overrun dark tilt).
+    const float tiltDb = (-10.5f + th * 9.5f - 3.5f * rn) * (1.0f - 0.45f * ov) - 2.5f * ov;
     tiltShelf_.setHighShelf(1400.0f, tiltDb, 0.75f, sr);
 
-    // 6. 2nd-order openness Low-Pass (baffled stock 520 Hz <-> straight pipe 6800 Hz).
-    const float pipeLpHz = 520.0f * std::pow(6800.0f / 520.0f, clampf(o * 0.88f + rn * 0.12f, 0.0f, 1.0f));
-    pipeLp_.setLowPass(pipeLpHz, 0.72f, sr);
+    // 6. 2nd-order openness Low-Pass: cap 5-6 cyl high-RPM brightness; stabilize floor on overrun.
+    const float maxPipeHz = (cyl >= 6) ? 2600.0f : (cyl == 5 ? 2800.0f : 3200.0f);
+    const float pipeSrc = clampf(o * 0.95f + rn * 0.05f, 0.0f, 1.0f);
+    const float activePipeLpHz = 520.0f * std::pow(maxPipeHz / 520.0f, pipeSrc);
+    const float overrunPipeLpHz = 1650.0f + 850.0f * o;
+    const float pipeLpHz = activePipeLpHz * (1.0f - ov) + overrunPipeLpHz * ov;
+    pipeLp_.setLowPass(pipeLpHz, 0.70f, sr);
 
     if (!updated_) {
         feedback_ = targetFeedback_;
@@ -1928,9 +2372,22 @@ void ExhaustDsp::setParams(float freqHz, float resonance, float openness, int cy
         updated_ = true;
     }
 
-    if (currentEffectiveFreq_ < 0.0f || std::fabs(effFreq - currentEffectiveFreq_) > 0.35f) {
+    if (trackedFreq_ < 0.0f || currentEffectiveFreq_ < 0.0f) {
+        trackedFreq_ = effFreq;
         currentEffectiveFreq_ = effFreq;
         applyDelayLengths(effFreq);
+    } else {
+        float tracked = effFreq;
+        if (ov > 0.01f) {
+            // Slew-limit resonance tracking during overrun so delay lengths do not chase falling RPM.
+            const float maxStep = 0.012f + 0.10f * (1.0f - ov);
+            tracked = trackedFreq_ + clampf(effFreq - trackedFreq_, -maxStep, maxStep);
+        }
+        trackedFreq_ = tracked;
+        if (std::fabs(trackedFreq_ - currentEffectiveFreq_) > 0.35f) {
+            currentEffectiveFreq_ = trackedFreq_;
+            applyDelayLengths(currentEffectiveFreq_);
+        }
     }
 }
 
@@ -1941,8 +2398,8 @@ void ExhaustDsp::applyDelayLengths(float effFreqHz) noexcept {
     const int32_t maxDelay = bufSize_ - 2;
     static constexpr float kTubeRatios[kNumCombs] = {1.0f, 1.37f, 1.79f, 2.23f};
     for (int c = 0; c < kNumCombs; ++c) {
-        int32_t d = static_cast<int32_t>(baseDelay * kTubeRatios[c]);
-        d = std::min(std::max(d, kMinDelaySamples), maxDelay);
+        float d = baseDelay * kTubeRatios[c];
+        d = clampf(d, static_cast<float>(kMinDelaySamples), static_cast<float>(maxDelay));
         combs_[c].delaySamples = d;
     }
 }
@@ -1958,31 +2415,42 @@ float ExhaustDsp::process(float in, float valveOpen) noexcept {
 
     const float vOpen = clampf(valveOpen, 0.0f, 1.0f);
     const float fb = clampf(feedback_ * (1.0f - 0.30f * vOpen), 0.0f, kMaxFeedback);
-    const float ventGain = 0.84f + 0.32f * vOpen;
+    const float ventGain = (0.84f + 0.32f * vOpen) * (1.0f - 0.10f * overrun_);
     const float dc = clampf(dampCoef_, 0.001f, 1.0f);
     const float g = clampf(gain_, 0.0f, 1.8f);
 
-    const float input = warmExhaustShape(in * 0.78f, 0.20f);
+    // Richer warm even-harmonic saturation adds high-RPM body & missing-fundamental weight.
+    const float inputDrive = (0.86f + 0.14f * clampf(targetFreq_ / 220.0f, 0.0f, 1.0f)) *
+                             (1.0f - 0.18f * overrun_);
+    const float inputBias = 0.28f * (1.0f - 0.20f * overrun_);
+    const float input = warmExhaustShape(in * inputDrive, inputBias);
     static constexpr float kTubeWeights[kNumCombs] = {0.42f, 0.25f, 0.19f, 0.14f};
+    const float crossCoupling = 0.025f * lastTubeSum_;
     float sum = 0.0f;
 
     for (int c = 0; c < kNumCombs; ++c) {
         Comb& comb = combs_[c];
-        int32_t readIdx = comb.writeIdx - comb.delaySamples;
-        if (readIdx < 0) readIdx += bufSize_;
-        if (readIdx >= bufSize_) readIdx -= bufSize_;
+        float readPos = static_cast<float>(comb.writeIdx) - comb.delaySamples;
+        while (readPos < 0.0f) readPos += static_cast<float>(bufSize_);
+        while (readPos >= static_cast<float>(bufSize_)) readPos -= static_cast<float>(bufSize_);
+        const int32_t idx0 = static_cast<int32_t>(readPos);
+        const int32_t idx1 = (idx0 + 1 >= bufSize_) ? 0 : (idx0 + 1);
+        const float frac = readPos - static_cast<float>(idx0);
 
-        const float delayed = comb.buffer[static_cast<size_t>(readIdx)];
+        const float d0 = comb.buffer[static_cast<size_t>(idx0)];
+        const float d1 = comb.buffer[static_cast<size_t>(idx1)];
+        const float delayed = d0 + (d1 - d0) * frac;
         comb.lpState += dc * (delayed - comb.lpState);
         if (!(comb.lpState == comb.lpState)) comb.lpState = 0.0f;
 
-        const float crossCoupling = (c > 0) ? (0.03f * sum) : 0.0f;
         const float writeVal = fastTanh(input * 0.56f + fb * comb.lpState + crossCoupling);
         comb.buffer[static_cast<size_t>(comb.writeIdx)] = writeVal;
         comb.writeIdx = (comb.writeIdx + 1 >= bufSize_) ? 0 : (comb.writeIdx + 1);
 
         sum += delayed * kTubeWeights[c];
     }
+    if (!(sum == sum)) sum = 0.0f;
+    lastTubeSum_ = sum;
 
     const float rawWet = sum * g * ventGain;
     float shaped = headerEq_.process(rawWet * 0.76f + in * 0.34f);
@@ -2014,8 +2482,13 @@ void ExhaustDsp::reset() noexcept {
     dryMix_ = targetDryMix_;
     wetMix_ = targetWetMix_;
     currentEffectiveFreq_ = -1.0f;
+    trackedFreq_ = -1.0f;
+    overrun_ = 0.0f;
+    lastTubeSum_ = 0.0f;
     updated_ = false;
 }
+
+
 
 ```
 
@@ -2078,7 +2551,8 @@ public:
 
     void setParams(float freqHz, float resonance, float openness, int cylinders,
                    float howl = 0.72f, float bass = 0.60f, float rpmNorm = 0.0f,
-                   float thickness = 0.60f, float throttle = 0.0f) noexcept;
+                   float thickness = 0.60f, float throttle = 0.0f,
+                   float overrun = 0.0f, float rpm = 0.0f) noexcept;
 
     float process(float in, float valveOpen = 0.0f) noexcept;
 
@@ -2091,7 +2565,7 @@ private:
     struct Comb {
         std::vector<float> buffer;
         int32_t writeIdx = 0;
-        int32_t delaySamples = 1;
+        float delaySamples = 1.0f;
         float lpState = 0.0f;
     };
 
@@ -2107,6 +2581,7 @@ private:
     Biquad pipeLp_;
 
     float currentEffectiveFreq_ = -1.0f;
+    float trackedFreq_ = -1.0f;
 
     float targetFreq_ = 118.0f;
     float targetFeedback_ = 0.42f;
@@ -2120,12 +2595,16 @@ private:
     float gain_ = 1.05f;
     float dryMix_ = 0.35f;
     float wetMix_ = 0.72f;
+    float overrun_ = 0.0f;
+    float lastTubeSum_ = 0.0f;
 
     float smoothCoef_ = 0.005f;
     bool updated_ = false;
 
     void applyDelayLengths(float effFreqHz) noexcept;
 };
+
+
 
 ```
 
@@ -2913,12 +3392,6 @@ data class CrankPreset(
     val anglesDeg: FloatArray,
 )
 
-data class ExhaustProfile(
-    val id: String,
-    val label: String,
-    val apply: (EngineConfig) -> EngineConfig,
-)
-
 data class EngineConfig(
     val cylinders: Int = 4,
     val crankPresetId: String = "c4_180",
@@ -2958,7 +3431,7 @@ data class EngineConfig(
     companion object {
         const val MIN_CYLINDERS = 1
         const val MAX_CYLINDERS = 6
-        const val MIN_GEAR = 1
+        const val MIN_GEAR = 0
         const val MAX_GEAR = 6
         const val MIN_REDLINE_RPM = 4000f
         const val MAX_REDLINE_RPM = 20000f
@@ -2990,114 +3463,13 @@ data class EngineConfig(
             6 to listOf(CrankPreset("c6_120", "120° 等間隔", floatArrayOf(0f, 120f, 240f, 360f, 480f, 600f))),
         )
 
-        // Inspired by the Suzuki GSX-R lineup acoustic progression (150 / 8R / 600 / 1000).
-        val EXHAUST_PROFILES: List<ExhaustProfile> = listOf(
-            ExhaustProfile("gsxr150", "GSX-R150") { cfg ->
-                cfg.copy(
-                    cylinders = 1,
-                    crankPresetId = "c1_720",
-                    idleRpm = 1600f,
-                    redlineRpm = 11500f,
-                    revResponse = 0.62f,
-                    engineBrakeIntensity = 0.55f,
-                    combustionCrispness = 0.72f,
-                    exhaustFlow = 0.35f,
-                    toneThickness = 0.58f,
-                    exhaustFreqHz = 148f,
-                    exhaustResonance = 0.42f,
-                    exhaustOpenness = 0.70f,
-                    highRpmHowl = 0.42f,
-                    intakeRoar = 0.45f,
-                    exhaustBass = 0.48f,
-                    backfireEnabled = true,
-                    backfireFrequency = 0.40f,
-                    backfireIntensity = 0.35f,
-                    backfireTone = 0.65f,
-                    backfireMaxPops = 2,
-                )
-            },
-            ExhaustProfile("gsx8r", "GSX-8R") { cfg ->
-                cfg.copy(
-                    cylinders = 2,
-                    crankPresetId = "c2_270",
-                    idleRpm = 1300f,
-                    redlineRpm = 10000f,
-                    revResponse = 0.58f,
-                    engineBrakeIntensity = 0.58f,
-                    combustionCrispness = 0.68f,
-                    exhaustFlow = 0.38f,
-                    toneThickness = 0.44f,
-                    exhaustFreqHz = 96f,
-                    exhaustResonance = 0.54f,
-                    exhaustOpenness = 0.68f,
-                    highRpmHowl = 0.52f,
-                    intakeRoar = 0.50f,
-                    exhaustBass = 0.78f,
-                    backfireEnabled = true,
-                    backfireFrequency = 0.52f,
-                    backfireIntensity = 0.48f,
-                    backfireTone = 0.42f,
-                    backfireMaxPops = 3,
-                )
-            },
-            ExhaustProfile("gsxr600", "GSX-R600") { cfg ->
-                cfg.copy(
-                    cylinders = 4,
-                    crankPresetId = "c4_180",
-                    idleRpm = 1350f,
-                    redlineRpm = 15500f,
-                    revResponse = 0.68f,
-                    engineBrakeIntensity = 0.48f,
-                    revLimitFreqHz = 18.5f,
-                    combustionCrispness = 0.70f,
-                    exhaustFlow = 0.42f,
-                    toneThickness = 0.72f,
-                    exhaustFreqHz = 136f,
-                    exhaustResonance = 0.64f,
-                    exhaustOpenness = 0.78f,
-                    highRpmHowl = 0.88f,
-                    intakeRoar = 0.62f,
-                    exhaustBass = 0.42f,
-                    backfireEnabled = true,
-                    backfireFrequency = 0.45f,
-                    backfireIntensity = 0.40f,
-                    backfireTone = 0.68f,
-                    backfireMaxPops = 3,
-                )
-            },
-            ExhaustProfile("gsxr1000", "GSX-R1000") { cfg ->
-                cfg.copy(
-                    cylinders = 4,
-                    crankPresetId = "c4_180",
-                    idleRpm = 1250f,
-                    redlineRpm = 14500f,
-                    revResponse = 0.78f,
-                    engineBrakeIntensity = 0.52f,
-                    revLimitFreqHz = 17.5f,
-                    combustionCrispness = 0.74f,
-                    exhaustFlow = 0.46f,
-                    toneThickness = 0.56f,
-                    exhaustFreqHz = 104f,
-                    exhaustResonance = 0.62f,
-                    exhaustOpenness = 0.82f,
-                    highRpmHowl = 0.80f,
-                    intakeRoar = 0.68f,
-                    exhaustBass = 0.76f,
-                    backfireEnabled = true,
-                    backfireFrequency = 0.55f,
-                    backfireIntensity = 0.56f,
-                    backfireTone = 0.50f,
-                    backfireMaxPops = 4,
-                )
-            },
-        )
-
         fun crankPresetsFor(cylinders: Int): List<CrankPreset> {
             val safe = cylinders.coerceIn(MIN_CYLINDERS, MAX_CYLINDERS)
             return PRESETS_BY_CYLINDERS[safe] ?: PRESETS_BY_CYLINDERS.getValue(4)
         }
     }
 }
+
 
 ```
 
@@ -4189,7 +4561,6 @@ package com.example.engine_note_sim.ui.dashboard
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -4198,7 +4569,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -4283,31 +4653,7 @@ fun TuningSheetContent(
             )
         }
 
-        // ---- 0. 車款排氣預設 ----
-        item(key = "hdr_profiles") { GroupHeader("車款音色預設（GSX-R 系列參考）") }
-
-        item(key = "profiles") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EngineConfig.EXHAUST_PROFILES.forEach { profile ->
-                    val matches = profile.apply(config) == config
-                    ToggleChip(
-                        label = profile.label,
-                        selected = matches,
-                        onClick = { changeState.value(profile.apply) },
-                    )
-                }
-            }
-        }
-
-        item(key = "div_0") { HorizontalDivider(color = DashboardPalette.PanelBorder) }
-
-        // ---- 1. 引擎基礎 ----
+        // ---- 引擎基礎 ----
         item(key = "hdr_base") { GroupHeader("引擎本體") }
 
         item(key = "cylinders") {
@@ -4380,7 +4726,7 @@ fun TuningSheetContent(
             TuningSection(title = "變速箱（起始檔位）") {
                 for (gear in EngineConfig.MIN_GEAR..EngineConfig.MAX_GEAR) {
                     ToggleChip(
-                        label = gear.toString(),
+                        label = if (gear == 0) "N" else gear.toString(),
                         selected = config.defaultGear == gear,
                         onClick = { changeState.value { it.copy(defaultGear = gear) } },
                     )
@@ -4453,7 +4799,7 @@ fun TuningSheetContent(
         item(key = "howl") {
             NumericTuningSlider(
                 title = "頭中段集合管（高轉嘶吼）",
-                hint = "← 溫潤收斂 ｜ GSX-R 金屬咆哮 →",
+                hint = "← 溫潤收斂 ｜ 金屬咆哮 →",
                 value = config.highRpmHowl * 100f,
                 valueRange = 0f..100f,
                 unit = "%",
@@ -4981,6 +5327,7 @@ private fun TuningSheetContentPreview() {
     )
 }
 
+
 ```
 
 ### `app/src/main/java/com/example/engine_note_sim/ui/theme/Color.kt`
@@ -5264,49 +5611,503 @@ zipStorePath=wrapper/dists
 ```
 
 ### `project_status.md`
-```markdown
+````markdown
 # engine-note-sim 專案狀態與修正紀錄
 
-> 更新日期：2026-12-25（第七輪修正）  
-> 修正包內容：`ExhaustDsp.h/.cpp`、`EngineSynth.h/.cpp`、`project_status.md`（保留原專案 23 參數 JNI 簽章，Kotlin 層無需修改，覆蓋後可直接重新建置）
+> 更新日期：2026-12-25（第十四輪：融入式換檔頓挫聲、加快空檔慣量、`pow(t, 1.6)` 低開度柔和油門、修復熄火靜音與重啟轉速瞬移、縮短五六檔離合器間隔、動態高轉遮蔽抑制與 `180–485 Hz` 爆發瞬態）
 
-## 1. 第七輪修正清單（聲學優化）
+## 0. 第十四輪修正：六項實測問題修正
 
-| # | 問題 | 修正內容 | 修改檔案 |
-|---|---|---|---|
-| 1 | 多缸數雜音過多 | ① 修正 `crankAngle_ / (kTwoPi * 2.0)` 單位 Bug → `crankAngle_ / 720.0`（消除每循環 57.3 次異常氣門調製）；② `crackTau` 改隨 `firingInterval` 動態縮短，防止多缸高轉白噪聲飽和；③ 大幅壓低 `crackSig`、`flowSig`（多缸底噪 `0.16→0.04`）、`amCombustNoise`；④ `ExhaustDsp` 降低高轉梳狀回饋（上限 `0.76f`）與 `crossCoupling`（`0.06→0.03`） | `EngineSynth.cpp`、`ExhaustDsp.cpp` |
-| 2 | 同缸數不同點火角幾乎無異 | 廢除無視點火角的等間隔 `firingPhase_`，改為 **Per-Cylinder Voice 迴圈**，依各缸 `localAngles_[i]` 相對相位計算燃燒波表、排氣門開啟包絡與微差；低中缸數點火重觸發 `thumpPhase_` | `EngineSynth.h/.cpp` |
-| 3 | 單缸高轉像多缸 | ① 單缸窄脈衝窗（`105°`）與 `envWin` 平滑包絡維持高波峰因數並消除切邊爆音；② 單缸保留獨立 0.5/1 階曲軸往復震動（與諧波床脫鉤）及微幅轉速波動（`rippleAmt`） | `EngineSynth.cpp` |
-| 4 | 有轉速熄火直接靜音 | 拆分 `combustMix_`（熄火 ~8 ms 歸零，停止爆燃／回火）與 `motoringMix_`（`rpm_ > 60` 持續運作，產生壓縮／排氣門泵氣聲與缸體震動） | `EngineSynth.h/.cpp` |
-| 5 | 進排氣參數變化不明顯 | ① 新增高音傾斜濾波 `tiltShelf_`（`toneThickness`），與 `pipeLp_`（`exhaustOpenness`）徹底分工；② 加入排氣溫度動態聲速補償（`+18%` 隨轉速與油門上移波導頻率）；③ `combustionCrispness` 改控制燃燒波表上升斜率 `crispPow`；④ `exhaustBass` 上移至手機可聽 `130–240 Hz` + `380–540 Hz` | `ExhaustDsp.h/.cpp`、`EngineSynth.cpp` |
+### 0.1 修正內容（`EngineSynth.h/.cpp`）
+1. **融入引擎的換檔頓挫聲＋平滑離合器切斷包絡**：
+   - `clunkSig` 改混入 `masterEarTilt_` **之前**的 `preMaster`，帶通下移至 `420–1,400 Hz`，拉長衰減（體 `36 ms`、噪聲 `12 ms`）、整體增益由 `0.48f` 下調至 `0.22f`。
+   - 原先硬切 `shiftDip = 0.42f` 改為 `~10 ms` 平滑斜坡 `shiftDipGain_`（目標 `0.48f`）。
+2. **加快空檔拉轉速度**：空檔 `inertia` 由 `0.065f` 下調至四缸 `0.022f`、單/雙缸 `0.032f`。
+3. **指數／冪次油門曲線**：`effThrottle` 改經 `std::pow(rawT, 1.6f)`（`autoBlipEnv` 退檔補油維持不壓縮）。
+4. **修復熄火靜音與重啟轉速瞬移**：
+   - `combustMixCoef_` 拉長至 `22 ms`、`motoringLpCoef_` 拉高至 `780 Hz`、`offBoost` 提升至 `1.05f`。
+   - 入檔熄火且行進中（`speedMps_ > 0.35f` 且 `coupledRpm > idleRpm * 0.65f`）維持 `clutchLocked_ = true` 隨輪速自然減速；重新點火時以斜率上限（`5,500–6,500 RPM/s`）平順銜接，移除直接硬跳。
+5. **依檔位縮短離合器間隔**：升檔 `clutchCutDuration_` 由固定 `56 ms` 改為 `1→2`: `48 ms`、`2→3`: `40 ms`、`3→4`: `34 ms`、**`4→5 / 5→6`: `25 ms`**（`shiftBlendTimer_` / `shiftTargetTimer_` 同步縮短至 `55 / 50 ms`）。
+6. **高轉（>4,500–5,000 RPM）動態抑制遮蔽＋中低頻爆發瞬態**：
+   - `masterEarTilt_` 改為隨轉速動態傾斜：`≤4,500 RPM` 為 `-3.8 dB`，`4,500→11,000 RPM` 線性加深至 **`-7.6 dB`**（`1,200 Hz`）。
+   - 新增 `canisterPunch`（`195–485 Hz` 點火短瞬態，`punchTau = clamp(firingInterval * 0.24, 1.2–4.5 ms)`，含 `ampJitter` 循環間微起伏），穿透高轉諧波遮蔽。
+7. **順手修正**：`prepare()` 與 `applyConfigIfChanged()` 中的 `localDefaultGear_` 由 `clampi(..., 1, kNumGears)` 改為 `clampi(..., 0, kNumGears)`。
 
-## 2. 離線 C++ 驗證結果（48 kHz、`-std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra`）
+### 0.2 第十四輪離線驗證（48 kHz，`g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra`）
+- `EngineSynth.cpp` / `ExhaustDsp.cpp`：**0 warnings、`NaN = 0`、全區間 `peak ≤ 0.652`**。
+- `Neutral idle`: `rpm=1,253`, `RMS=0.149`, `pk=0.473`
+- `Neutral 20% throttle (200 ms)`: `rpm=1,490`（`+237 RPM`，低開度細膩柔和）
+- `Neutral WOT (250 ms)`: `rpm=11,548`, `RMS=0.229`, `pk=0.652`（空檔拉轉輕快）
+- `Ign OFF in gear (500 ms)`: `14,120 → 12,772 RPM`, `RMS=0.096`, `pk=0.307`（維持輪速耦合與可聽帶轉聲）
+- `Ign ON recovery (50 ms)`: `12,772 → 12,655 RPM`（`delta=-116`，無瞬移彈回）
+- `5 → 6 shift gap (40 ms)`: `RMS=0.134`, `pk=0.515`（較 `WOT 5th RMS=0.201` 俐落銜接）
+- **待辦實機驗證**：實際聽感（高轉 5,000–6,000+ RPM 爆發感、換檔融入度、熄火滑行、手機喇叭/有線耳機動態）及 Gradle 建置與圖示顯示，仍需接上 USB 實機驗證。
 
-- 編譯：`0` warnings（`EngineSynth.cpp` / `ExhaustDsp.cpp`）、`NaN = 0`
-- `1cyl idle`（1,600 RPM）：`RMS=0.1172`、`peak=0.5274`、`crest=4.50`、`DC=-0.00224`、`maxDiff=0.0794`
-- `1cyl 0.65 thr`（9,169 RPM）：`RMS=0.2714`、`peak=0.7259`、`crest=2.67`、`DC=-0.00195`、`maxDiff=0.2668`
-- `2cyl 180 / 270 / 360 idle`（1,300 RPM）：`RMS=0.1200–0.1236`、`crest=3.55–3.67`、`maxDiff≤0.0586`
-- `3cyl 120 / T-plane idle`（1,300 RPM）：`RMS=0.1175–0.1186`、`crest=3.00–3.03`、`maxDiff≤0.0499`
-- `4cyl 180 idle` vs `Crossplane`（1,350 RPM）：`crest=2.88` vs **`3.27`**（明顯不等間隔脈動差異）、`maxDiff≤0.0442`
-- `4cyl 180 WOT`（13,530 RPM）：`RMS=0.1551`、`peak=0.5464`、`DC=-0.00044`、`maxDiff=0.3090`
-- **熄火滑行泵氣測試**（8,670 RPM 切熄火）：0–250 ms `rpm=7,920 RMS=0.1344` → 250–500 ms `rpm=7,170 RMS=0.1418`（無靜音斷層）
-- **點火角包絡差異（20 ms RMS 均方根差）**：`2cyl 180 vs 270 = 0.0183`、`2cyl 270 vs 360 = 0.0228`、`3cyl 120 vs T-plane = 0.0091`、`4cyl 180 vs Crossplane = 0.0210`
+---
 
-## 3. 後續可選的 Kotlin/UI 進階項目（需同步修改 JNI 23→24+ 參數）
+> 歷史紀錄（第十三輪）  
+> 修正包內容：`app/src/main/cpp/{EngineSynth.h,EngineSynth.cpp,ExhaustDsp.h,ExhaustDsp.cpp}`、`app/src/main/java/com/example/engine_note_sim/model/EngineConfig.kt`、`app/src/main/java/com/example/engine_note_sim/ui/dashboard/TuningSheet.kt`、`app/src/main/res/drawable/ic_launcher_bg_solid.xml`、`app/src/main/res/mipmap-anydpi-v26/{ic_launcher.xml,ic_launcher_round.xml}`、`app/src/main/res/mipmap-xxxhdpi/ic_launcher_art.png`、`app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/{ic_launcher.png,ic_launcher_round.png}`、`project_status.md`（保留原專案 23 參數 JNI 簽章，解壓覆蓋至專案根目錄後可直接重新建置）
 
-- 合併 `TuningSheet.kt` 中的 `exhaustOpenness` 與 `toneThickness`（若覺得兩者滑桿過多）
-- 將 `exhaustFreqHz` 標籤改為「頭段長度（cm）」並由 $f = c/(4L)$ 換算
-- 新增「集合管拓撲」選項（獨立雙出 / 4-2-1 / 4-1）
+## 0. 第十三輪修正：風噪收斂、空檔（N-1-2-3-4-5-6）、離合器間隙、入檔「啪」頓挫聲與 APP 圖示
 
-## 4. USB 實機待驗證清單
+### 0.1 修正重點
+1. **風噪過大修正（`EngineSynth.h/.cpp`）**
+   - 將第十二輪放大後產生明顯呼呼風噪的白噪聲 `canisterBoom` 替換為 **確定性點火脈衝鎖相桶身共振器**（`canisterPhase_` / `canisterEnv_` / `canisterFreqHz_`），僅保留微量低通顆粒（`canisterGritLp_ * 0.08f`）與 `warmExhaustShape(..., 0.30f)` 溫和飽和，根除隨機寬頻底噪。
+   - `vacTurbulence`（負壓亂流）由 `0.38f` 下調至 `0.18f`（直混 `0.10f`）。
+   - `masterEarTilt_` 由 `950 Hz / -8.5 dB` 放寬至 `1,200 Hz / -4.8 dB`（Q=`0.70`），避免低頻被相對拉太高而讓氣流殘噪浮出。
+2. **空檔 `N-1-2-3-4-5-6` 與離合器接合間隙（`EngineConfig.kt`、`TuningSheet.kt`、`EngineSynth.h/.cpp`）**
+   - `EngineConfig.MIN_GEAR` 由 `1` 調整為 `0`；`TuningSheet.kt` 的 `default_gear` 選單對 `0` 顯示 `"N"`，形成完整 `N-1-2-3-4-5-6` 序列。
+   - 換檔時觸發 `clutchCutTimer_` / `clutchCutDuration_`（`40–56 ms` 扭矩中斷＋轉速回落間隙）與 `shiftDip = 0.42f`，模擬離合器切離與重新接合的動力空窗。
+3. **齒輪犬齒入檔「啪」頓挫聲（`EngineSynth.h/.cpp`）**
+   - 新增獨立 `clunk*` 脈衝與帶通噪聲合成層（`clunkEnvDecay_` 22 ms、`clunkNoiseDecay_` 4.5 ms、`clunkHpCoef_` 1,200 Hz、`clunkLpCoef_` 3,200 Hz）：
+     - `N → 1` 最紮實明顯；
+     - `1 ↔ 2 ↔ 3 ↔ 4 ↔ 5 ↔ 6` 隨檔位升高略為收斂；
+     - `→ N` 為較輕的撥叉回位點擊聲。
+   - 訊號於 `masterEarTilt_` **之後**、`masterDc_` **之前** 混入，完整保留金屬齒輪瞬態的脆度與敲擊感。
+4. **整合 APP 圖示至 `res/`**
+   - 以生成之儀表盤聲波主視覺轉出 `mdpi`～`xxxhdpi`（48/72/96/144/192 px）方形與圓形 `ic_launcher.png` / `ic_launcher_round.png`。
+   - 新增 Adaptive Icon（`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml`），採獨立資源名 `@drawable/ic_launcher_bg_solid`（取樣邊角背景色 `#080A0F`）與 `@mipmap/ic_launcher_art`（`432×432`，內容縮放至 72% 安全區內避免圓形/圓角裁切發光轉速弧），避免覆寫預設範本資源造成合併衝突。
 
-- [ ] 多缸（3/4/6 缸）高轉無明顯白噪聲沙沙聲或金屬刺耳震盪。
-- [ ] 雙缸 180°/270°/360°、T-plane 三缸 vs 等間距三缸、十字曲軸 vs 180° 直四聽感節奏差異明顯。
-- [ ] 單缸高轉保留明確顆粒脈衝感，不再糊成多缸嗡嗡聲。
-- [ ] 高轉速下切換「熄火」仍可聽到隨轉速遞減的壓縮／排氣門泵氣聲，且無爆燃與回火。
-- [ ] 調整頭段管徑／排氣低頻／明暗／開放度／爆燃脆感在實機耳機與喇叭皆有明確體感。
+### 0.2 第十三輪離線驗證（48 kHz，`g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra`）
+- `EngineSynth.cpp` / `ExhaustDsp.cpp`：**0 warnings、`NaN = 0`**。
+- 行為驗證（`test_r13.cpp`）：
+  - `Neutral idle`: `gear=0 rpm=1302 pk=0.487`
+  - `N -> 1 clunk`: `gear=1 rpm=1335 pk=0.657`（入檔瞬態明顯高於怠速）
+  - `WOT 1st`: `rpm=14046 RMS=0.160 pk=0.579 NaN=0`
+  - `1 -> 2 gap(60ms)`: `gear=2 rpm=13634 RMS=0.128 pk=0.421`（離合器切斷期間 RMS 由 `0.160` 明確降至 `0.128`）
+  - `Coast 2nd`: `rpm=9714 RMS=0.084 pk=0.229`
+- **待辦實機驗證**：聽感（風噪抑制程度、入檔「啪」脆度與手機喇叭/有線耳機動態）及 Android Gradle 建置／桌面圖示顯示，仍需於 USB 實機驗證。
 
-```
+---
+
+## 0. 第十二輪修正：人耳心理聲學（A 加權）與手機喇叭厚度校準
+
+### 0.1 修正重點
+- **新增 `masterEarTilt_`（`EngineSynth.h/.cpp`）**：於 `preMaster` 統一通過 `950 Hz` / `−8.5 dB` 高頻擱架濾波器（Q=`0.70`），同時涵蓋原本繞過 `ExhaustDsp` 的 `cleanExcitation * dryMix` 與 `intakeSig`，消除中轉與高轉在人耳 `dB(A)` 上高頻反超低頻 `+4～+5.5 dB` 的現象。
+- **將轟鳴與肉感集中於手機喇叭可聽的 `180–420 Hz` 帶**：`canisterBoom` 帶通調整為 `95–360 Hz`（混音 `0.56f`）、`bodyShelf_` 中心移至 `180–340 Hz`（`+1.5 dB`）；`crackLpCoef_` 收斂至 `1,550 Hz`。
+- **抑制高轉 `1–4 kHz` 過亮與保護峰值裕度**：`ExhaustDsp` 收斂 `howlDb`（`0.3 + 1.0*rn`）、`tiltDb`（`-10.5 + 9.5*th - 3.5*rn`）與 `maxPipeHz`（`3,200 / 2,800 / 2,600 Hz`）；`masterMakeupGain_` 微調為 `1.55f`。
+
+### 0.2 修改前後 A 加權（人耳）對照（48 kHz，`Wall -Wextra` 0 warnings，`NaN = 0`）
+
+| 情境 | 第十一輪 `dB(A) Hi/Low` | **第十二輪 `dB(A) Hi/Low`** | **第十二輪 `dB(A) Hi/Body(180–420)`** | `Lin Hi/Low` | `peak` |
+|---|---:|---:|---:|---:|---:|
+| `c4` WOT `3,548 RPM` | `−4.8 dB` | **`−9.9 dB`** | **`−10.5 dB`** | `−21.8 dB` | `0.653` |
+| `c4` WOT `7,524 RPM` | **`+5.5 dB`** | **`−0.3 dB`** | **`−4.4 dB`** | `−15.6 dB` | `0.582` |
+| `c4` WOT `14,119 RPM` | **`+4.1 dB`** | **`−2.7 dB`** | **`−6.1 dB`** | `−14.7 dB` | `0.687` |
+| `c4` 放油 `300–600 ms` | **`+4.0 dB`** | **`−2.4 dB`** | **`−5.5 dB`** | `−15.6 dB` | `0.336` |
+| `c1` WOT `14,119 RPM` | — | **`−7.2 dB`** | **`−8.1 dB`** | `−18.4 dB` | `0.819` |
+| `c1` 放油 `300–600 ms` | — | **`−10.4 dB`** | **`−11.0 dB`** | `−21.6 dB` | `0.563` |
+
+---
+
+## 0. 第十一輪修正：高轉速「低頻變小、高頻壓過去」係數比例稽核與修正
+
+### 0.1 根因確認（第十輪係數比例失衡）
+從 3,548 RPM 拉至 14,119 RPM 時，第十輪程式碼出現 **低頻腰斬 −6.2 dB ＋ 高頻暴增 +8.2 dB ＝ 比例惡化 +14.4 dB**：
+- **低頻未隨轉速成長**：`boomGain` 鎖死在 `0.628`、`blockRumble` 鎖死在 `0.288`（且 `blockLpCoef_` 固定 215 Hz 在 467 Hz 會自行衰減 −7.6 dB）。
+- **中高頻隨 `rn = rpm / 18000` 一路狂加**：`loopLpHz`（`2,070→2,818 Hz`）、`pipeLpHz`（`2,563→3,257 Hz`）、`howlDb`（平方成長 `+0.61→+2.74 dB`）、`intakeAmp`（`0.222→0.510`, +7.2 dB）、`rpmGain`（`0.78+0.38*rn`）。
+
+### 0.2 第十一輪修正內容
+- `EngineSynth.cpp`：`canisterBoom` 加入 `boomRpmScale = 0.85f + 1.15f * rpmNormClamped`（高轉補償 +5.3 dB）並提高混音權重（`0.36→0.52`）；`blockRumble` 加入 `1.0f + 0.55f * rpmNormClamped` 補償 LP 滾降；收斂 `intakeAmp`（`0.45+0.35*rn`, 混音 `0.58→0.52`）與 `rpmGain`（`0.85+0.15*rn`）。
+- `ExhaustDsp.cpp`：`loopSrc` / `pipeSrc` 移除過度高轉開啟偏壓並將 `maxPipeHz` 收斂為 `4,800/4,200/3,800 Hz`；`howlDb` 由平方成長改為平緩線性 `0.6f + 1.8f * rn`；`bodyShelf_` 高轉低頻補償由 `+1.2*rn` 提升至 **`+4.5*rn`**。
+
+### 0.3 修改前後實測對照（48 kHz，`c4` 預設參數，關閉回火）
+
+| 情境 | 指標 | 第十輪（修改前） | 第十一輪（修改後） | 變化 |
+|---|---|---:|---:|---|
+| `c4` WOT `14,119 RPM` | `Low (20–250 Hz)` | `0.184` | **`0.356`** | **+5.7 dB**，高轉低頻不再消失 |
+| `c4` WOT `14,119 RPM` | `High (1–8 kHz) vs Low` | `−2.4 dB` | **`−8.6 dB`** | **改善 6.2 dB**，高頻不再壓過低頻 |
+| `c4` WOT `14,119 RPM` | `Mid (250–1k Hz) vs Low` | `−0.2 dB` | **`−2.4 dB`** | 頻譜維持飽滿自然傾斜 |
+| `c4` 放油 `300–600 ms` | `RMS` / `High vs Low` | `0.078` / — | **`0.122`** / **`−9.8 dB`** | 與 WOT 相差 −7.2 dB，餘轟飽滿 |
+| 編譯／安全 | `Wall -Wextra` / `NaN` / `peak` | 0 warn / 0 / `0.876` | **0 warn / 0 / `c4:0.840`, `c1:0.930`** | 無破音、無 NaN |
+
+---
+
+## 0. 第十輪實作結果：修改前後 FFT 實測對照（48 kHz，關閉回火）
+
+- 編譯檢查：`g++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -c EngineSynth.cpp ExhaustDsp.cpp` → **0 warnings、NaN = 0、全區間 peak ≤ 0.876**。
+
+| 測試情境 | 指標 | 第九輪（修改前） | 第十輪（修改後） | 變化 |
+|---|---|---:|---:|---|
+| `c4` WOT `14,119 RPM` | `250–500 Hz`（點火基頻 `467 Hz`） | `1.3%` | **`10.6%`** | **8.1×**，消除高轉頻譜斷層 |
+| `c4` WOT `14,119 RPM` | `peak` / `DC` | `0.599` / — | `0.654` / `0.0013` | 安全不破音、無直流偏移 |
+| `c4` 放油 `300–600 ms` | `120–250 Hz`（單一正弦壟斷帶） | `79.1%` | **`42.7%`** | **−36.4%**，不再只剩純轉速聲 |
+| `c4` 放油 `300–600 ms` | `20–120 Hz`（低頻餘轟） | `7.5%` | **`13.1%`** | **1.75×**，保留「轟⋯轟⋯」餘韻 |
+| `c4` 放油 `300–600 ms` | `250–500 Hz` / `500–1k` / `1k–2.5k` | `0.6%` / `7.6%` / `2.1%` | **`6.8%` / `18.9%` / `11.2%`** | 爆炸脈動與負壓吸氣大幅回補 |
+| `c4` 放油 `300–600 ms` | `RMS` / `peak` | `0.068` / `0.162` | **`0.078` / `0.293`** | 滑行動態更飽滿立體 |
+| `c1` 放油 `300–600 ms` | `120–250 Hz` / `250–500 Hz` / `1k–2.5k` | `88.3%` / `5.7%` / `0.3%` | **`73.9%` / `15.8%` / `2.7%`** | 擺脫單純 `220 Hz` 正弦嗡鳴 |
+
+> 實際套用參數：`canisterBoom`（`68–260 Hz` 帶通白噪聲 × `flowPulseEnv_` 調製，經 `8.0×` 補償增益與 `warmExhaustShape(..., 0.34f)` 偶次諧波飽和，DFCO 保留 `52%` 下限，直混 `preMaster * 0.36f`）、`dfcoDelayTimer_ = 0.18 s`、`fuelScale = 1 - 0.42*dfcoMix_`、`crackDfcoScale = 1 - 0.45*dfcoMix_`、`overrunIntakeLift = dfcoMix_ * 0.28 * rpmNorm`、`ExhaustDsp` 線性分數延遲＋對稱 `crossCoupling`＋寬厚 `howlPeak_`（`850–1,400 Hz`, Q=`1.05`）。
+
+---
+
+## 1. 診斷總結
+
+透過 **48 kHz 離線 C++ 渲染 + Python Hann 窗 FFT 頻譜分析**（關閉回火以隔離引擎本體、排氣、進氣與 DFCO 行為），已確認三個問題同源，皆源自程式碼中的**頻率映射錯誤、過度衰減邏輯，以及排氣管模型缺乏「直通吸音棉＋大桶身低頻脈衝」特性**：
+
+1. **問題 1（高轉越來越像合成音效、只剩純高頻音，缺乏爆炸低頻音）**：
+
+   * `bodyHarm`（註解寫「低階暖諧波」）誤在 `pulseWindowDeg`（105°–138°）區間 `u` 上計算 `sin(2πu·1.5)` / `sin(2πu·2.0)`，實際頻率在 14,000 RPM 高達 **913–1,600 Hz**，反而變成中頻合成嗡鳴，而非低頻厚度。
+
+   * **所有隨機爆發／氣流噪聲層皆被高通濾波器切掉低頻**（`crackHpCoef_ = 680 Hz`、`flowHpCoef_ = 620 Hz`、`intakeHpCoef_ = 750 Hz`），導致高轉速時唯一的低頻來源只剩 `crankSine` / `subSine` 純正弦波。
+
+   * FFT 實測 `c4`（14,119 RPM, WOT）：`20–120 Hz` 由中轉 **56.6%** 暴跌至 **6.8%**，`250–500 Hz`（點火基頻 `467 Hz` 所在頻帶）甚至出現 **1.3%** 的嚴重頻譜斷層；能量集中在離散合成尖峰 `234 Hz`（純正弦）、`940 Hz`、`1,882 Hz`。
+
+2. **問題 2（高轉全放油後只剩轉速聲，爆炸聲與吸氣聲完全消失）**：
+
+   * `dfcoMix_`、`fuelScale`、`crackDfcoScale`、`loadScale`、`intakeThrottleCurve` **多重疊加連乘**，全放油進入 DFCO 後：
+
+     * `crackSig`（爆燃脆感）：`0.15 × 0.50 × 0.38 = 0.0285`（**−30.9 dB**）
+
+     * `flowSig`（排氣氣流聲）：`0.29 × 0.80 × 0.15 × 0.38 = 0.013`（**−37.5 dB**）
+
+     * `intakeSig`（吸氣吼聲）：`0.08 + 0.92 × 0 = 0.08`（**−22.0 dB**）
+
+     * `amCombustNoise`（燃燒湍流）：`0.35 × 0.15 = 0.0525`（**−25.6 dB**）
+
+   * 同時 `ExhaustDsp::setParams()` 在 `overrun = 1.0` 時同步砍掉 `howlPeak_`（−92%）、`targetFeedback_`（−42%）、`loopLpHz` 與 `pipeLpHz`（強制壓低至 \~1.5 kHz），但 `motoringExcitation` 與 `blockRumble` 中的 **純轉速正弦波（`crankSine` / `subSine`）** 卻保留極高比例。
+
+   * FFT 實測 `c4` 全放油（300–600 ms）：RMS 由 `0.199` 驟降至 `0.068`（**−9.3 dB**），**`120–250 Hz` 佔總能量 79.1%**，其中單一根 `220 Hz` 純轉速正弦波即主導整個聽感（單缸 `c1` 更達 **88.3%**）。
+
+3. **問題 3（缺乏改裝吉村管那種「轟轟轟轟」的飽滿低吼）**：
+
+   * 吉村管屬於 **直通多孔內管＋高溫玻纖消音棉＋大容量桶身**（Absorptive Straight-Through Muffler），聲學特性是 **「吸掉高頻刺耳毛刺、完整放行 80–250 Hz 每一發排氣衝擊波，並帶寬厚 120–320 Hz 共鳴肉感」**。
+
+   * 目前程式剛好**完全相反**：沒有模擬消音棉對高頻尖刺的吸收（`howlPeak_` 推到 `1.7–1.95 kHz`），也沒有獨立的 **直通大桶身低頻脈衝轟鳴層** 與 **低頻支路虛擬低音飽和**，反而用 4 管高回饋梳狀濾波器產生細長金屬管染色並抵銷掉 `467 Hz` 關鍵厚度。
+
+## 2. 相關文獻與聲學理論依據
+
+| 文獻 / 來源 | 核心聲學結論與對本專案的啟示 | 
+| ----- | ----- | 
+| **Artificial Engine Sound Synthesis Method** (*Shock and Vibration*, 2018) | 實測引擎聲需明確分離 **< 1 kHz 機械音（與 1 階曲軸轉速諧波相關）** 與 **燃燒音（寬頻噪聲經 1/3 八度頻帶塑形後，由機械週期進行振幅調製 AM）**。實車燃燒噪聲在各轉速下具備連續寬頻包絡，不會隨轉速提高而只剩離散高頻諧波。 | 
+| **Analysis-Driven Procedural Generation of an Engine Sound Dataset** (*arXiv:2603.07584v2*, 2026) | 高真實度程序化引擎合成使用 **粉紅噪聲（Pink Noise）AM 調製** 模擬真實引擎的 **循環間變異（Cycle-to-Cycle Variability）**，並指出 **減速引擎煞車（Engine-Braking / Overrun）時仍有顯著的 1.5 階等非點火階次與負壓特徵**，不可將噪聲與諧波簡單歸零。 | 
+| **Physically Informed Car Engine Sound Synthesis** (Baldan et al., *SIVE*, 2015；延伸自 **Andy Farnell**, *Designing Sound*) | 物理建模應將 **進氣集氣箱（Intake Collector）與排氣管（Exhaust Collector）視為各自耦合的波導**，以非對稱的進／排氣門與點火脈衝共同激發，且保留 **汽缸相位微不對稱**；否則在高轉速會出現過於規則的合成波表音色。 | 
+| **Vehicle Refinement: Controlling Noise and Vibration in Road Vehicles** | 實車滿載加速時，**點火基頻（Firing Order）能量必須在高轉速維持強勁（與整體音壓差 ≤ 3 dB）**，且過油／零負載（Overrun）與滿載（WOT）總音壓目標差距通常約 **10 dB**，但應是整體頻譜包絡與負載質感改變，而非將寬頻爆發與吸氣完全抹除。 | 
+| **Straight-Through Absorptive Muffler Acoustics** (Burns Stainless / LEDAUT / Motorcycle Silencer Acoustics) | 直通式改裝管（如吉村管 R-11 / R-77 / Cyclone 結構）以 **多孔內管＋玻纖消音棉（Glasmat Packing）** 吸收高頻雜訊轉化為微熱，幾乎不做反射式反相抵銷，因此 **低頻脈衝（Deep Bass）與中低頻喉音（Refined Roar）保留度極高**，形成飽滿不刮耳的「轟轟轟轟」聲浪。 | 
+
+## 3. 離線 C++ + Python FFT 實測數據
+
+測試條件：取樣率 `48 kHz`、預設參數（`exhaustFreqHz=118`、`exhaustResonance=0.58`、`exhaustOpenness=0.72`、`highRpmHowl=0.72`、`intakeRoar=0.55`、`exhaustBass=0.60`、`combustCrispness=0.65`）、關閉回火、1 檔拉至紅線（`14,119 RPM`）後將油門歸 `0.0` 滑行 1 秒。
+
+### 3.1 四缸 180°（`c4`）各頻段能量佔比
+
+| 狀態 / RPM | RMS | Peak | 20–120 Hz | 120–250 Hz | 250–500 Hz | 500–1k Hz | 1k–2.5k Hz | 2.5k–8k Hz | 前 4 大頻率尖峰 | 
+| ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | 
+| WOT `3,548 RPM` | 0.232 | 0.590 | 40.3% | 45.7% | 7.7% | 5.2% | 0.7% | 0.3% | `220Hz(0.200)`, `60Hz(0.190)`, `420Hz(0.068)`, `640Hz(0.053)` | 
+| WOT `7,524 RPM` | 0.246 | 0.571 | 56.6% | 13.9% | 15.3% | 10.0% | 3.7% | 0.3% | `117Hz(0.278)`, `467Hz(0.118)`, `950Hz(0.078)`, `67Hz(0.052)` | 
+| **WOT `14,119 RPM`** | **0.199** | **0.599** | **6.8%** | **53.6%** | **1.3%** | **21.1%** | **10.6%** | **5.9%** | **`234Hz(0.154)`, `940Hz(0.096)`, `1882Hz(0.059)`, `118Hz(0.058)`** | 
+| **放油 `300–600ms`** | **0.068** | **0.162** | **7.5%** | **79.1%** | **0.6%** | **7.6%** | **2.1%** | **3.1%** | **`220Hz(0.079)`, `110Hz(0.026)`, `880Hz(0.014)`, `1760Hz(0.005)`** | 
+| 放油 `700–1000ms` | 0.067 | 0.154 | 7.3% | 76.4% | 0.7% | 10.8% | 4.0% | 0.8% | `207Hz(0.072)`, `103Hz(0.024)`, `820Hz(0.017)`, `1647Hz(0.005)` | 
+
+### 3.2 單缸 720°（`c1`）各頻段能量佔比
+
+| 狀態 / RPM | RMS | Peak | 20–120 Hz | 120–250 Hz | 250–500 Hz | 500–1k Hz | 1k–2.5k Hz | 2.5k–8k Hz | 前 4 大頻率尖峰 | 
+| ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | 
+| WOT `3,548 RPM` | 0.276 | 0.883 | 80.7% | 13.3% | 3.9% | 1.3% | 0.4% | 0.2% | `60Hz(0.304)`, `120Hz(0.131)`, `260Hz(0.063)`, `180Hz(0.046)` | 
+| WOT `7,524 RPM` | 0.431 | 0.826 | 68.7% | 25.3% | 3.0% | 1.3% | 1.2% | 0.2% | `117Hz(0.551)`, `233Hz(0.183)`, `67Hz(0.084)`, `583Hz(0.037)` | 
+| **WOT `14,119 RPM`** | **0.375** | **0.878** | **4.7%** | **81.3%** | **5.0%** | **4.8%** | **2.1%** | **1.8%** | **`234Hz(0.351)`, `118Hz(0.095)`, `470Hz(0.082)`, `706Hz(0.074)`** | 
+| **放油 `300–600ms`** | **0.169** | **0.383** | **3.7%** | **88.3%** | **5.7%** | **1.3%** | **0.3%** | **0.7%** | **`220Hz(0.207)`, `110Hz(0.045)`, `440Hz(0.043)`, `660Hz(0.014)`** | 
+
+> **關鍵異常**：`c4` 在 `14,119 RPM` 時的理論點火基頻為 `467 Hz`，但在實測頻譜中 `250–500 Hz` 僅佔 **1.3%**（甚至進不了前 4 大峰值！），而 `234 Hz`（純 `crankSine`）與 `940 Hz` / `1,882 Hz` 卻非常突出；放油後 `c4` 與 `c1` 的 `120–250 Hz` 分別暴增至 **79.1%** 與 **88.3%**，證實聲音幾乎完全被單一轉速正弦波佔據。
+
+## 4. 問題 1 詳細 BUG 定位（高轉像合成音、缺低頻爆炸感）
+
+### BUG 1A：`bodyHarm` 的頻率基準算錯（嚴重）
+
+* **位置**：`EngineSynth.cpp` — `render()` 的 Per-Cylinder 迴圈
+
+* **原程式碼**：
+
+  ```
+  const float bodyHarmAmt = (0.14f + 0.18f * smoothedExhaustBass_) * rpmNormClamped;
+  const float bodyHarm = (std::sin(kTwoPi * u * 2.0f) * 0.65f +
+                          std::sin(kTwoPi * u * 1.5f) * 0.35f) * envWin * bodyHarmAmt;
+  
+  ```
+
+* **問題**：變數 `u` 只在 `pulseWindowDeg`（1 缸 `105°`、4 缸 `138°`）內由 `0 → 1`。在 `14,000 RPM` 時，`1 / pulseDuration` 為：
+
+  * 4 缸（`138°`）：`(14000 / 60) × (360 / 138) ≈ 608.7 Hz`
+
+  * 1 缸（`105°`）：`(14000 / 60) × (360 / 105) ≈ 800.0 Hz`
+
+  * 因此 `u × 1.5` 與 `u × 2.0` 的實際頻率高達 **913–1,600 Hz**，根本不是「低階暖諧波」，反而在高轉速往人耳最敏感的中高頻注入純合成正弦波！
+
+* **同源問題**：`shimmer` 在 `14,000 RPM`（4 缸）的頻率為 `1,826 Hz`，剛好低於 `shimmerFade` 的淡出門檻（`2,000 Hz`），因此持續輸出尖銳的合成泛音。
+
+### BUG 1B：所有隨機爆發／氣流噪聲皆被高通濾波器（620–750 Hz）切掉低頻（嚴重）
+
+* **位置**：`EngineSynth.cpp` — `prepare()`
+
+* **原程式碼**：
+
+  ```
+  crackHpCoef_ = onePoleHpAlpha(680.0f, sr);   // 爆燃脆感：680 Hz 以下全砍
+  flowHpCoef_ = onePoleHpAlpha(620.0f, sr);    // 排氣氣流：620 Hz 以下全砍
+  intakeHpCoef_ = onePoleHpAlpha(750.0f, sr);  // 進氣噪聲：750 Hz 以下全砍
+  
+  ```
+
+* **問題**：這三個噪聲層原本應提供燃燒爆炸的「寬頻衝擊與低頻空氣團感」，但它們全都被切在 **620–750 Hz 以上**。一旦 RPM 拉高、諧波基頻上移，**60–250 Hz 區間就完全沒有隨機寬頻爆發能量**，只剩死板的 `crankSine` / `subSine` 純音。
+
+### BUG 1C：`thumpWave` 追蹤轉速並重複重置相位，高轉退化為高頻嗡鳴（中等）
+
+* **位置**：`EngineSynth.cpp` — `render()`
+
+* **原程式碼**：
+
+  ```
+  thumpFreqHz_ = (localCylinders_ == 1)
+                         ? (72.0f + 58.0f * rpmNormClamped)
+                         : (92.0f + 130.0f * rpmNormClamped);
+  const float thumpTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.20f : 0.26f),
+                                0.0007f, 0.0082f);
+  
+  ```
+
+* **問題**：4 缸在 `14,000 RPM` 時，`thumpFreqHz_` 升至 **193 Hz**（2 次/3 次諧波達 **386 Hz / 579 Hz**），`thumpTau` 被夾在 `0.70 ms`。每次點火都強迫重觸發但極短衰減，使 `thumpWave` 從「胸口低頻震撼」變成「高頻週期性合成脈衝」。
+
+### BUG 1D：`ignitionAttackCoef_` 固定 0.55 ms（\~289 Hz 低通）削弱點火瞬態（中等）
+
+* **位置**：`EngineSynth.cpp` — `prepare()`
+
+* **問題**：`ignitionAttackCoef_ = 1 - exp(-1 / (0.00055 * sr))` 對雙極性點火脈衝 `ignitionFast_ - ignitionSlow_` 做了約 **289 Hz 的一階低通**。在 4 缸 `14,000 RPM`（`firingFreq = 467 Hz`）時，點火基頻已被該濾波器衰減約 **−5.6 dB**，卻在後續又被 `howlPeak_`（`1,739 Hz`）與 `bodyHarm`（`913–1,217 Hz`）拉起，直接造成 **467 Hz 凹陷（1.3%）而高頻凸起** 的合成感頻譜！
+
+### BUG 1E：`ExhaustDsp` 四管梳狀濾波器無分數延遲且造成固定頻譜陷波（中等）
+
+* **位置**：`ExhaustDsp.cpp` — `applyDelayLengths()` 與 `process()`
+
+* **問題**：
+
+  1. `delaySamples` 以整數截斷（無線性/全通插值），且 `crossCoupling` 在迴圈內逐步累加 `sum`（管 0 無耦合、管 3 耦合最多），形成非對稱梳狀染色。
+
+  2. 4 管比率 `{1.0, 1.37, 1.79, 2.23}` 搭配高回饋在 `467 Hz` 附近產生強烈的相位抵銷陷波，進一步強化了高轉 `250–500 Hz` 斷層。
+
+## 5. 問題 2 詳細 BUG 定位（高轉全放油只剩轉速聲、爆炸與吸氣消失）
+
+### BUG 2A：`crackSig` 與 `flowSig` 遭到四重連乘過度衰減（致命）
+
+* **位置**：`EngineSynth.cpp` — `render()`
+
+* **原程式碼**：
+
+  ```
+  const float loadScale = 0.50f + 0.50f * effThrottle;      // 放油 → 0.50
+  const float fuelScale = 1.0f - 0.62f * dfcoMix_;          // DFCO → 0.38
+  const float crackDfcoScale = 1.0f - 0.85f * dfcoMix_;     // DFCO → 0.15
+  const float flowAmp = (smoothedExhaustFlow_ * (0.14f + 0.34f * effThrottle) + ...)
+                        * (flowFloor + (1.0f - flowFloor) * flowPulseEnv_)
+                        * (0.28f + 0.72f * sparkGateSmooth_);
+  
+  ```
+
+* **DFCO 穩態倍率試算（對比 WOT）**：
+
+  * `crackSig`：`0.15 (crackDfcoScale) × 0.50 (loadScale) × 0.38 (fuelScale)` = **`0.0285`（−30.9 dB）**
+
+  * `flowSig`：`(0.14/0.48) × 0.80 × 0.15 × 0.38` = **`0.013`（−37.5 dB）**
+
+  * `amCombustNoise`：`0.35 × 0.15` = **`0.0525`（−25.6 dB）**
+
+### BUG 2B：`intakeSig` 在油門歸零時直接砍掉 92%（致命）
+
+* **位置**：`EngineSynth.cpp` — `render()`
+
+* **原程式碼**：
+
+  ```
+  const float intakeThrottleCurve = effThrottle * 0.62f + effThrottle * effThrottle * 0.38f;
+  const float intakeAmp =
+          smoothedIntakeRoar_ * (0.08f + 0.92f * intakeThrottleCurve) *
+          (0.30f + 0.70f * rpmNormClamped) * (0.28f + 0.72f * combustMix_);
+  
+  ```
+
+* **問題**：當 `effThrottle = 0` 時，吸氣音量係數直接跌到 **`0.08f`（−22.0 dB）**。現實機車在高轉全關油門滑行時，活塞仍在高速上下運動抽氣，集氣箱與節氣門旁通／蝶閥邊緣仍有強烈的**高負壓抽氣與共鳴吼聲（Pumping / Vacuum Chug）**。
+
+### BUG 2C：`motoringExcitation` + `blockRumble` + `mechOrderWave` 純音比例過高（嚴重）
+
+* **位置**：`EngineSynth.cpp` — `render()`
+
+* **問題**：當 `combustExcitation` 的爆發層被砍到只剩 1–3% 時，`motoringExcitation`（低通 `360 Hz` 後的週期脈衝 + `mechOrderWave` 正弦波）的 `offBoost` 反而拉高到 **`0.38 * dfcoMix_`**，`blockRumble` 也同時吃進 `motoringLpState_` 與 `crankSine`。這就是放油後 FFT 上 **`120–250 Hz` 單一 `220 Hz` 正弦波佔 79.1%（單缸 88.3%）** 的直接原因。
+
+### BUG 2D：`ExhaustDsp::setParams()` 在 `overrun = 1.0` 時同步悶死排氣共鳴與高頻（中等）
+
+* **位置**：`ExhaustDsp.cpp` — `setParams()`
+
+* **問題**：
+
+  * `targetFeedback_ *= (1 - 0.42 * ov)`（排氣管共鳴幾乎消失）
+
+  * `howlPeak_ *= (1 - 0.92 * ov)`（中高頻金屬存在感全砍）
+
+  * `pipeLpHz` 強制壓在 `1,100 + 550 * o`（約 `1,496 Hz`）
+
+  * `inputBias *= (1 - 0.40 * ov)`（偶次諧波厚度大幅縮水）
+
+### BUG 2E：`dfcoActive_` 零延遲即時切入，缺乏實車收油過渡期（輕至中等）
+
+* **位置**：`EngineSynth.cpp` — `updatePhysics()`
+
+* **問題**：一旦 `effThrottle < 0.04f`（手指放開 `ThrottleZone` 經過約 180–250 ms 指數回彈後），`dfcoActive_` **立刻為 `true`**，沒有實車 ECU 的燃油切斷延遲（通常 150–300 ms 內仍有殘油未燃／悶爆脈動）。
+
+## 6. 改裝直通管（吉村管風）聲學策略：「轟轟轟轟」從哪裡來？
+
+要讓手機喇叭與耳機都能聽到像網路影片改吉村管（R-11 / R-77 / Cyclone）那種 **飽滿、圓潤、有空氣推動感的「轟、轟、轟、轟」**，重點不是把 `crankSine` 純音轉大聲，而是重新設計 **四個互補的聲學層**：
+
+| 吉村管物理特徵 | 聽感表現 | 對應 DSP 修改策略 | 
+| ----- | ----- | ----- | 
+| **直通低背壓＋大口徑出口** | 每一發點火脈衝「砰／轟」的空氣團推動感非常直接 | 新增 **`canisterBoom` 直通桶身低頻脈衝層**：以 `85–175 Hz` 帶寬低頻衝擊噪聲＋短衰減桶身共振包絡構成，獨立繞過細長梳狀陷波直混入 `preMaster` | 
+| **高溫玻纖消音棉吸音（Glasmat Packing）** | 消除電子刮耳嘶聲與 2 kHz 以上尖銳毛刺，音色溫潤紮實 | 下修 `howlPeak_` 中心頻率至更寬厚的 `850–1,400 Hz`（Q 降到 `0.9–1.1`），並強化 `pipeLp_` 對 `2.5 kHz` 以上尖刺的平緩滾降 | 
+| **手機喇叭心理聲學虛擬低音（Missing Fundamental）** | 手機小喇叭播不太出 60–80 Hz，但影片中仍聽得出渾厚「轟轟轟」 | 將 **`warmExhaustShape` 拆分出獨立低頻支路（< 320 Hz）**，施加較強的非對稱偶次諧波飽和（`bias = 0.30–0.36`）並以 `480 Hz LP` 收束，專門把厚度轉成手機最清晰可聽的 **120–320 Hz** | 
+| **收油滑行仍有餘轟與吸氣負壓** | 放油不是「熄火靜音只剩哼聲」，而是「轟⋯轟⋯呼嚕嚕」的自然檔煞 | `canisterBoom` 與 `crackSig` 在 DFCO 期間保留 **45–55%**，搭配與汽缸相位同步脈動的 `vacTurbulence` 與 `overrunIntakeLift` | 
+
+## 7. 整合版程式碼修改策略（可直接套用）
+
+### 7.1 `EngineSynth.cpp` — 修正問題 1 + 新增吉村管風 `canisterBoom`
+
+1. **移除誤映射高頻的 `bodyHarm`、收斂 `shimmer` 頻率保護**：
+
+   ```
+   // 移除原本在 pulseWindowDeg 上乘 1.5 / 2.0 產生 913–1,600 Hz 的 bodyHarm
+   const float shimmerFade = clampf((1500.0f - shimmerHz) / 600.0f, 0.0f, 1.0f);
+   const float howlAmt = smoothedHighRpmHowl_ * rpmNormClamped * cylHowlGain * shimmerFade * 0.60f;
+   
+   ```
+
+2. **放寬噪聲高通下限＋縮短 `ignitionAttackCoef_`**：
+
+   ```
+   crackHpCoef_ = onePoleHpAlpha(140.0f, sr);   // 原 680 Hz → 140 Hz（保留低頻爆發）
+   crackLpCoef_ = onePoleLpCoef(2100.0f, sr);   // 模擬玻纖消音棉柔化高頻毛刺
+   flowHpCoef_ = onePoleHpAlpha(180.0f, sr);    // 原 620 Hz → 180 Hz
+   flowLpCoef_ = onePoleLpCoef(1800.0f, sr);
+   intakeHpCoef_ = onePoleHpAlpha(220.0f, sr);  // 原 750 Hz → 220 Hz
+   // 原 0.55 ms (289 Hz) → 0.18 ms (~884 Hz)，救回 4 缸高轉 467 Hz 點火基頻
+   ignitionAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.00018f * sr)), 0.05f, 1.0f);
+   
+   ```
+
+3. **鎖定 `thumpFreqHz_` 於真實排氣低頻共鳴區，並降低純正弦 `mechOrderWave`**：
+
+   ```
+   thumpFreqHz_ = (localCylinders_ == 1)
+                          ? (68.0f + 26.0f * rpmNormClamped)   // 68–94 Hz
+                          : (82.0f + 38.0f * rpmNormClamped);  // 82–120 Hz
+   const float mechOrderAmt = (localCylinders_ == 1) ? 0.14f :
+                              (localCylinders_ == 2) ? 0.11f : 0.08f; // 原 0.28 / 0.20 / 0.15
+   
+   ```
+
+   搭配將 `cylJitter_` 範圍由 `0.90–1.10` 放寬至 **`0.80–1.20`**（模擬循環間燃燒不規則性，高轉仍有有機低頻抖動）。
+
+4. **新增 `canisterBoom`（吉村管直通桶身低頻轟鳴層）**：
+
+   在 `EngineSynth` 中對一路獨立白噪音執行 **`85–240 Hz` 帶通濾波**（兩階低通 + 一階高通即可，零額外配置），再用 `flowPulseEnv_` 與 `cylJitter_` 振幅調製，最後做 **低頻支路專屬非對稱飽和**（產生手機喇叭可聽的 120–320 Hz 虛擬低音）並直接混入 `preMaster`：
+
+   ```
+   // 概念片段（可沿用現有成員命名新增 canister* 狀態變數）
+   // 每次點火受 flowPulseEnv_ 推動，高轉不退化為高頻正弦，DFCO 仍保留 50% 餘轟！
+   const float boomRaw = nextNoise();
+   canisterHpState_ = canisterHpCoef_ * (canisterHpState_ + boomRaw - canisterHpPrevIn_);
+   canisterHpPrevIn_ = boomRaw;
+   canisterLp1_ += canisterLpCoef_ * (canisterHpState_ - canisterLp1_);
+   canisterLp2_ += canisterLpCoef_ * (canisterLp1_ - canisterLp2_);
+   const float boomPulse = canisterLp2_ * (0.28f + 0.72f * flowPulseEnv_);
+   const float boomDfcoFloor = 1.0f - 0.50f * dfcoMix_; // 收油仍保有 50%「轟⋯轟⋯」餘韻
+   const float boomGain = (0.38f + 0.52f * smoothedExhaustBass_) *
+                          (0.65f + 0.35f * effThrottle) * boomDfcoFloor;
+   // 低頻非對稱偶次諧波飽和：把 80–160 Hz 厚度轉換為手機喇叭也聽得到的 120–320 Hz 肉感
+   const float canisterBoom = warmExhaustShape(boomPulse * 1.45f, 0.32f) * boomGain;
+   // 直接混入 preMaster（繞過細長金屬梳狀濾波器的 467 Hz 陷波）
+   preMaster += canisterBoom * 0.62f;
+   
+   ```
+
+### 7.2 `EngineSynth.cpp` — 修正問題 2（高轉全放油保留爆發脈動與負壓吸氣）
+
+1. **解除四重連乘衰減**：
+
+   ```
+   const float fuelScale = 1.0f - 0.42f * dfcoMix_;       // 原 0.62 → 保留 58%
+   const float crackDfcoScale = 1.0f - 0.45f * dfcoMix_;  // 原 0.85 → 保留 55%
+   const float loadScale = 0.62f + 0.38f * effThrottle;   // 原 0.50 → 0.62
+   
+   ```
+
+2. **保留高轉全關油門的負壓進氣吼聲**：
+
+   ```
+   const float intakeThrottleCurve = effThrottle * 0.62f + effThrottle * effThrottle * 0.38f;
+   const float overrunIntakeLift = dfcoMix_ * (0.28f * rpmNormClamped);
+   const float intakeAmp =
+           smoothedIntakeRoar_ * (0.22f + 0.78f * intakeThrottleCurve + overrunIntakeLift) *
+           (0.35f + 0.65f * rpmNormClamped) * (0.40f + 0.60f * combustMix_);
+   
+   ```
+
+3. **降低 `motoringExcitation` 內的純音比例，改以脈動負壓補位**：
+
+   * `motoring` 內的 `mechOrderWave` 係數：`0.46f → 0.18f`。
+
+   * `vacTurbulence` 基礎係數：`0.24f → 0.38f`，並強化脈動：`vacMod = 0.45f + 0.55f * clampf(vacPulseSmooth_, 0.0f, 1.2f)`。
+
+4. **加入 `150–250 ms` DFCO 切入延遲計時器**：避免剛鬆開油門就立刻斷油變乾扁。
+
+### 7.3 `ExhaustDsp.cpp` — 吉村管「消音棉＋直通大桶身」調音
+
+1. **將 `howlPeak_` 改為寬厚暖吼，而非尖銳金屬嘯叫**：
+
+   * 中心頻率：`850.0f + 550.0f * rn`（原 `1000.0f + 950.0f * rn`）
+
+   * Q 值：`1.05f`（原 `1.4f`）
+
+   * `overrun` 衰減：`1.0f - 0.65f * ov`（原 `0.92f`）
+
+2. **放寬 `overrun` 對共鳴與亮度的壓制**：
+
+   * `targetFeedback_`：`1.0f - 0.22f * ov`（原 `0.42f`）
+
+   * `overrunPipeLpHz`：`1650.0f + 850.0f * o`（原 `1100.0f + 550.0f * o`）
+
+   * `inputBias`：`0.28f * (1.0f - 0.20f * ov)`（原 `0.24f * (1.0f - 0.40f * ov)`）
+
+3. **降低多缸高轉的細長金屬管梳狀染色**：
+
+   * `applyDelayLengths()` 加上線性分數延遲插值，並將 `crossCoupling` 改用上一拍平均輸出避免管 0/3 不對稱。
+
+   * 適度提高 `chestPeak_` 增益與 `cylDryBoost`，確保 4 缸高轉 `467 Hz` 點火基頻能量不被抵銷。
+
+## 8. 建議驗證步驟與 USB 實機待驗證清單
+
+### 8.1 離線驗證目標（套用修改後以 48 kHz + Python FFT 檢查）
+
+* \[ \] `c4` WOT `14,000 RPM`：`20–120 Hz` 能量佔比由 `6.8%` 回升至 **15–25%**，`250–500 Hz`（點火基頻 `467 Hz`）不可再低於 **8–10%**。
+
+* \[ \] `c4` / `c1` 全放油 `300–600 ms`：單一 `120–250 Hz` 正弦頻帶佔比由 **79.1% / 88.3%** 下降至 **≤ 55%**，且 `250–2,500 Hz` 仍保留明確寬頻脈動與負壓吸氣能量。
+
+* \[ \] `120–320 Hz`（手機喇叭可聽「吉村管轟轟轟」核心肉感頻帶）在怠速、中轉拉轉與高轉放油三種情境皆具備清楚脈衝包絡，不因高轉變成平直尖音。
+
+* \[ \] 全轉速範圍 `NaN = 0`、`peak ≤ 0.88`、無直流偏移。
+
+### 8.2 USB 實機待驗證清單（需以 USB 實機＋有線耳機與手機內建喇叭各測一輪）
+
+* \[ \] 手機內建喇叭播放時，能明確感受到像改裝吉村管一樣飽滿、一發一發的「轟轟轟轟」低吼，而非乾扁電子哨音。
+
+* \[ \] 4/5/6 缸高轉速拉滿時，不再有明顯電子合成嗡鳴，且保留紮實的爆發低頻厚度。
+
+* \[ \] 高轉速瞬間全放掉油門滑行時，能清楚聽見進氣負壓抽氣與排氣餘轟脈動，不再只剩單調的轉速哼聲。
+
+* \[ \] 確認新增 `canisterBoom` 與低頻飽和後，手機內建喇叭不會因低頻過量而產生破音或觸發硬體壓縮器。
+
+## 9. 歷次修正摘要（保留紀錄）
+
+* **第九輪（2026-12-25）**：`dfcoMix_` 平滑係數改為 90 ms / 140 ms、`fuelScale` 改為保留 38% 下限；新增雙源進氣模型（`intakeHelmholtz_`、`intakeFormant_`）；`ExhaustDsp::setParams` 新增 `rpm` 參數追蹤 `chestPeak_`；加入 `bodyHarm`（註：本輪已確認 `bodyHarm` 在 `u` 上計算造成 913–1,600 Hz 頻率映射 BUG）。
+
+* **第八輪**：壓低放油大風噪（`vacTurbulence` 改小並導回波導）、加入頻率保護消除 5/6 缸高轉 2.5–3+ kHz 尖銳哨音。
+
+* **第七輪**：修正 `crankAngle_` 單位 Bug、改採 Per-Cylinder Voice 迴圈強化點火角差異、保留單缸顆粒感與熄火滑行泵氣聲。
+````
 
 ### `settings.gradle.kts`
 ```kotlin

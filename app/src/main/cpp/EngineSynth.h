@@ -116,6 +116,8 @@ private:
     ExhaustDsp exhaust_;
     DcBlocker preExhaustDc_;
     DcBlocker masterDc_;
+    Biquad masterEarTilt_;
+    float masterEarTiltDb_ = -3.8f;
 
     uint32_t lastConfigVersion_ = 0xFFFFFFFFu;
     int localCylinders_ = 4;
@@ -183,6 +185,9 @@ private:
     bool lastShiftWasDownshift_ = false;
     float shiftTargetRpm_ = 0.0f;
     float shiftTargetTimer_ = 0.0f;
+    float clutchCutTimer_ = 0.0f;
+    float clutchCutDuration_ = 0.050f;
+    float shiftDipGain_ = 1.0f;
     float autoBlipTimer_ = 0.0f;
     float autoBlipDuration_ = 0.12f;
     float autoBlipPeak_ = 0.72f;
@@ -241,6 +246,10 @@ private:
     float intakeHpCoef_ = 0.88f;
     float intakeLpState_ = 0.0f;
     float intakeLpCoef_ = 0.30f;
+    Biquad intakeHelmholtz_;
+    Biquad intakeFormant_;
+    float intakeThrottlePrev_ = -1.0f;
+    float intakeRpmPrev_ = -1.0f;
 
     float crankSinePhase_ = 0.0f;
     float subOctavePhase_ = 0.0f;
@@ -261,6 +270,60 @@ private:
     int multiPopDelay_ = 0;
     int multiPopCount_ = 0;
 
+    // DFCO / overrun acoustics (audio-thread only).
+    bool dfcoActive_ = false;
+    float dfcoDelayTimer_ = 0.0f;
+    float dfcoMix_ = 0.0f;
+    float dfcoAttackCoef_ = 0.002f;
+    float dfcoReleaseCoef_ = 0.0007f;
+    float prevRenderThrottle_ = 0.0f;
+    float liftLoadMemory_ = 0.0f;
+    float liftLoadMemoryDecay_ = 0.99995f;
+    bool liftOffLatched_ = false;
+    float liftThudEnv_ = 0.0f;
+    float liftThudPhase_ = 0.0f;
+    float liftThudFreqHz_ = 86.0f;
+    float liftThudDecay_ = 0.9998f;
+    float liftThudCooldown_ = 0.0f;
+    float liftThudPuffEnv_ = 0.0f;
+    float liftThudPuffDecay_ = 0.9994f;
+    float liftPuffHpPrevIn_ = 0.0f;
+    float liftPuffHpState_ = 0.0f;
+    float liftPuffHpCoef_ = 0.97f;
+    float liftPuffLpState_ = 0.0f;
+    float liftPuffLpCoef_ = 0.08f;
+    float vacHpPrevIn_ = 0.0f;
+    float vacHpState_ = 0.0f;
+    float vacHpCoef_ = 0.97f;
+    float vacLpState_ = 0.0f;
+    float vacLp2State_ = 0.0f;
+    float vacLpCoef_ = 0.13f;
+    float vacPulseSmooth_ = 0.0f;
+    float vacPulseSmoothCoef_ = 0.002f;
+
+    // Straight-through absorptive canister boom (deterministic firing-pulse resonator, zero wind floor).
+    float canisterPhase_ = 0.0f;
+    float canisterEnv_ = 0.0f;
+    float canisterFreqHz_ = 112.0f;
+    float canisterGritLp_ = 0.0f;
+    float canisterPunchPhase_ = 0.0f;
+    float canisterPunchEnv_ = 0.0f;
+    float canisterPunchFreqHz_ = 240.0f;
+
+    // Gearbox dog-ring engagement clunk ("pah/thunk", strongest on N->1).
+    float clunkEnv_ = 0.0f;
+    float clunkEnvDecay_ = 0.9990f;
+    float clunkPhase_ = 0.0f;
+    float clunkFreqHz_ = 155.0f;
+    float clunkNoiseEnv_ = 0.0f;
+    float clunkNoiseDecay_ = 0.995f;
+    float clunkHpPrevIn_ = 0.0f;
+    float clunkHpState_ = 0.0f;
+    float clunkHpCoef_ = 0.85f;
+    float clunkLpState_ = 0.0f;
+    float clunkLpCoef_ = 0.34f;
+    float clunkGain_ = 1.0f;
+
     uint32_t lcgState_ = 0x12345678u;
     float masterMakeupGain_ = 1.80f;
 
@@ -269,3 +332,5 @@ private:
     float decimateAccum_ = 0.0f;
     uint32_t localWaveWrite_ = 0;
 };
+
+

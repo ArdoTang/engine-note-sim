@@ -27,7 +27,7 @@
 
 - **UI 層（Jetpack Compose）**：
   - 採 Single-Activity（`MainActivity.kt`），保留 `enableEdgeToEdge()` 與 `EnginenotesimTheme`。
-  - 主畫面為駕艙儀表板（`Tachometer`、`RpmReadout`、檔位、換檔提示燈、多點觸控 `ThrottleZone` 與升／降檔按鈕）；進階參數與車型預設（GSX-R 系列參考配置）統一放在 `TuningSheet.kt`（`ModalBottomSheet`），避免切換設定時中斷操控與試聽。
+  - 主畫面為駕艙儀表板（`Tachometer`、`RpmReadout`、檔位、換檔提示燈、多點觸控 `ThrottleZone` 與升／降檔按鈕）；進階物理與聲學參數統一放在 `TuningSheet.kt`（`ModalBottomSheet`），避免切換設定時中斷操控與試聽。
   - **UI 穩定性規範**：
     - `RpmReadout.kt` 的狀態標籤 `Row` 必須保留固定高度（`22.dp`），避免 `斷油`／`回火` 標籤出現或消失時導致轉速錶上下彈跳。
     - `Tachometer.kt` 顯示上限須高於紅線（`redline * 1.18f`，上限 `24000f`），以正確呈現退檔機械超轉區間。
@@ -47,11 +47,13 @@
   - **合成引擎（`EngineSynth`）**：
     - 連續曲軸相位（四衝程 0°–720°、二衝程 0°–360°）+ 點火角度陣列觸發缸壓脈衝。
     - 結合 **256 點預計算非對稱燃燒壓力波表**（`combustionTable_`，於 `prepare()` 去直流並正規化）、**多缸壓力微差**（`cylAsym_[8]`）、**12 階 Nyquist 保護點火波形**（`0.42 * sampleRate` 前漸弱）與 **4 階低頻爆發脈衝**。
-    - 疊加 **AM 振幅調製燃燒湍流噪聲**、**空濾盒進氣吼聲** 與獨立 **210 Hz 引擎本體結構震動旁路**（繞開尖銳排氣共振）。
+    - 疊加 **低階暖諧波（1.5x/2x）**、頻率保護的 `shimmer`（>1.3 kHz 淡出、2.0 kHz 歸零，防止 5/6 缸高轉尖銳哨音）、**AM 振幅調製燃燒湍流噪聲** 與獨立 **引擎本體結構震動旁路**（繞開尖銳排氣共振）。
+    - **物理式進氣聲學模型（雙源激發）**：與各缸燃燒相差 360° 的確定性進氣門負壓脈衝（`perCylIntake`）搭配極少量節氣門紊流邊緣，激發 **Helmholtz 集氣箱共振（`intakeHelmholtz_`, ~95–260 Hz）** 與 **歧管共振峰（`intakeFormant_`, ~360–880 Hz）**，獨立混入 `preMaster` 避免純白噪音嘶聲。
+    - **減速斷油（DFCO）／滑行連續性**：切入／釋放採平滑指數過渡（90 ms / 140 ms），保留 **38%** 基礎脈動下限（`fuelScale = 1 - 0.62 * dfcoMix_`）與節制後的低中頻真空泵氣（`vacTurbulence`），並壓低尖銳爆燃邊緣，避免全放油瞬間像熄火靜音直到 ~1,500 RPM 才恢復或產生大風噪。
   - **排氣共振器（`ExhaustDsp`）**：
-    - **4 管非整數比互耦波導**（`{1.0f, 1.37f, 1.79f, 2.23f}`），由 720° 四行程排氣門開啟包絡（`valveOpen`）動態調製回饋反射係數與釋放增益。
-    - 搭配帶限非對稱軟失真 `warmExhaustShape`（產生偶次諧波厚度）與 **5 段 2 階 RBJ Biquad 濾波器組**（`headerEq_`、`bodyShelf_`、`chestPeak_`、`howlPeak_`、`pipeLp_`，Direct Form II Transposed 並附 NaN 保護）。
-    - 前後端皆須通過 DC blocker 與 `fastTanh` 軟限幅（`masterMakeupGain_ = 1.85f`），避免直流偏移與硬削波破音。
+    - **4 管非整數比互耦波導**（`{1.0f, 1.37f, 1.79f, 2.23f}`），由 720° 四行程排氣門開啟包絡（`valveOpen`）動態調製回饋反射係數與釋放增益，並含排氣溫度動態聲速補償。
+    - 搭配帶限非對稱軟失真 `warmExhaustShape`（產生偶次諧波與心理聲學虛擬低音厚度）與 **6 段 2 階 RBJ Biquad 濾波器組**（`headerEq_`、`bodyShelf_`、動態追蹤點火基頻的 `chestPeak_`、`howlPeak_`、`tiltShelf_`、`pipeLp_`，Direct Form II Transposed 並附 NaN 保護）。
+    - 前後端皆須通過 DC blocker 與 `fastTanh` 軟限幅，避免直流偏移與硬削波破音。
 - **物理與變速箱模型（`EngineSynth`）**：
   - 齒輪比：`kGearRatios[6] = {3.40f, 2.38f, 1.74f, 1.32f, 1.02f, 0.80f}`、`kFinalDrive = 7.8f`、`kWheelRadius = 0.315f`、`kVehicleMass = 280.0f`、`kDrivetrainEff = 0.9f`。
   - **升降檔對稱與平滑曲線**：統一使用 `stepFactor = newRatio / oldRatio` 計算目標轉速，透過 `shiftTargetRpm_` 與 `shiftTargetTimer_` 執行平滑離合接合爬升／降轉，**禁止單幀瞬移 RPM**。
@@ -76,7 +78,8 @@
 
 ## 5. 程式碼風格與命名慣例
 
-- **Kotlin**：遵循 `kotlin.code.style=official`，Compose 元件維持單一職責並提供 `@Preview`。
+- **Kotlin**：遵循 `kotlin.code.style=official`，Compose 元件維持單一職責並提供 `@Preview`。目前預設介面維持通用物理與聲學參數，後續可依需求新增特殊車款預設配置。
 - **C++**：使用 C++17，標頭檔使用 `#pragma once`，避免例外處理（exceptions）與 RTTI 進入音訊路徑；核心檔案拆分為 `OboePlayer`、`EngineSynth`、`ExhaustDsp` 與 `jni_bridge.cpp`。
 - **依賴管理**：新函式庫一律先宣告於 `gradle/libs.versions.toml`，再於 `app/build.gradle.kts` 以 `libs.*` 引用。
 - **Git 規範**：不提交 `.cxx/`、`*.so`、`*.o`、`local.properties` 與 keystore 檔案（已列於 `.gitignore`）。
+
