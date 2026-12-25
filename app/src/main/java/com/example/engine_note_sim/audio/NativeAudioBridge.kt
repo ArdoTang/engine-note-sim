@@ -1,11 +1,6 @@
 package com.example.engine_note_sim.audio
 
 object NativeAudioBridge {
-    const val EXHAUST_STOCK = 0
-    const val EXHAUST_SPORT = 1
-    const val EXHAUST_STRAIGHT = 2
-    const val EXHAUST_TURBO = 3
-
     const val TELEMETRY_RPM = 0
     const val TELEMETRY_LOAD = 1
     const val TELEMETRY_GEAR = 2
@@ -26,12 +21,28 @@ object NativeAudioBridge {
     external fun nativeSetConfig(
         handle: Long,
         cylinders: Int,
-        twoStroke: Boolean,
         ignitionAngles: FloatArray,
-        exhaustType: Int,
         defaultGear: Int,
         ignitionEnabled: Boolean,
         redlineRpm: Float,
+        idleRpm: Float,
+        revResponse: Float,
+        engineBrakeIntensity: Float,
+        revLimitFreqHz: Float,
+        combustionCrispness: Float,
+        exhaustFlow: Float,
+        toneThickness: Float,
+        exhaustFreqHz: Float,
+        exhaustResonance: Float,
+        exhaustOpenness: Float,
+        highRpmHowl: Float,
+        intakeRoar: Float,
+        exhaustBass: Float,
+        backfireEnabled: Boolean,
+        backfireFrequency: Float,
+        backfireIntensity: Float,
+        backfireTone: Float,
+        backfireMaxPops: Int,
     )
     external fun nativeSetControls(
         handle: Long,
@@ -39,7 +50,6 @@ object NativeAudioBridge {
         gear: Int,
         ignitionEnabled: Boolean,
         masterGain: Float,
-        blip: Boolean,
     )
     external fun nativeReadTelemetry(handle: Long, out: FloatArray)
     external fun nativeIsRunning(handle: Long): Boolean

@@ -20,6 +20,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -27,12 +28,19 @@ import kotlin.math.sin
 private const val TACH_START_ANGLE = 135f
 private const val TACH_SWEEP_ANGLE = 270f
 
+// Give generous room past redline so downshift mechanical over-rev is clearly visible on the dial.
+private fun dynamicMaxRpm(redlineRpm: Float): Float {
+    val raw = redlineRpm * 1.18f
+    val step = 2000f
+    return (ceil(raw / step) * step).coerceIn(8000f, 24000f)
+}
+
 @Composable
 fun Tachometer(
     rpmProvider: () -> Float,
     redlineRpm: Float,
     modifier: Modifier = Modifier,
-    maxRpm: Float = 12000f,
+    maxRpm: Float = dynamicMaxRpm(redlineRpm),
 ) {
     val textMeasurer = rememberTextMeasurer()
     Spacer(
@@ -58,11 +66,15 @@ fun Tachometer(
                 return Offset(cos(rad).toFloat(), sin(rad).toFloat())
             }
 
+            // Use 2000 RPM major ticks above 12k so labels remain clean and legible.
+            val majorStep = if (safeMaxRpm > 12000f) 2000f else 1000f
+            val minorStep = majorStep / 2f
+
             val majorTicks = Path()
             val minorTicks = Path()
             var tickRpm = 0f
             while (tickRpm <= safeMaxRpm + 0.5f) {
-                val isMajor = (tickRpm % 1000f) == 0f
+                val isMajor = ((tickRpm % majorStep) < 0.5f) || ((majorStep - (tickRpm % majorStep)) < 0.5f)
                 val dir = direction(angleFor(tickRpm))
                 val length = if (isMajor) majorLen else minorLen
                 val start = center + dir * tickOuter
@@ -71,7 +83,7 @@ fun Tachometer(
                     moveTo(start.x, start.y)
                     lineTo(end.x, end.y)
                 }
-                tickRpm += 500f
+                tickRpm += minorStep
             }
 
             val labelStyle = TextStyle(
@@ -82,11 +94,14 @@ fun Tachometer(
             val labels = ArrayList<Pair<TextLayoutResult, Offset>>()
             var labelRpm = 0f
             while (labelRpm <= safeMaxRpm + 0.5f) {
-                val layout = textMeasurer.measure(text = (labelRpm / 1000f).toInt().toString(), style = labelStyle)
+                val layout = textMeasurer.measure(
+                    text = (labelRpm / 1000f).toInt().toString(),
+                    style = labelStyle,
+                )
                 val pos = center + direction(angleFor(labelRpm)) * labelRadius
                 val topLeft = Offset(pos.x - layout.size.width / 2f, pos.y - layout.size.height / 2f)
                 labels += layout to topLeft
-                labelRpm += 1000f
+                labelRpm += majorStep
             }
 
             val captionLayout = textMeasurer.measure(
@@ -197,8 +212,8 @@ fun Tachometer(
 @Composable
 private fun TachometerPreview() {
     Tachometer(
-        rpmProvider = { 6850f },
-        redlineRpm = 8000f,
+        rpmProvider = { 16850f },
+        redlineRpm = 14500f,
         modifier = Modifier
             .fillMaxSize()
             .padding(8.dp),

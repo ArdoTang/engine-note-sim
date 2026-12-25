@@ -52,9 +52,14 @@ Java_com_example_engine_1note_1sim_audio_NativeAudioBridge_nativeStop(JNIEnv*, j
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_1note_1sim_audio_NativeAudioBridge_nativeSetConfig(
-        JNIEnv* env, jobject, jlong handle, jint cylinders, jboolean twoStroke,
-        jfloatArray ignitionAngles, jint exhaustType, jint defaultGear,
-        jboolean ignitionEnabled, jfloat redlineRpm) {
+        JNIEnv* env, jobject, jlong handle, jint cylinders, jfloatArray ignitionAngles,
+        jint defaultGear, jboolean ignitionEnabled, jfloat redlineRpm, jfloat idleRpm,
+        jfloat revResponse, jfloat engineBrakeIntensity, jfloat revLimitFreqHz,
+        jfloat combustionCrispness, jfloat exhaustFlow, jfloat toneThickness,
+        jfloat exhaustFreqHz, jfloat exhaustResonance, jfloat exhaustOpenness,
+        jfloat highRpmHowl, jfloat intakeRoar, jfloat exhaustBass,
+        jboolean backfireEnabled, jfloat backfireFrequency, jfloat backfireIntensity,
+        jfloat backfireTone, jint backfireMaxPops) {
     NativeEngine* engine = engineFromHandle(handle);
     if (engine == nullptr) return;
 
@@ -72,21 +77,30 @@ Java_com_example_engine_1note_1sim_audio_NativeAudioBridge_nativeSetConfig(
         }
     }
 
-    engine->synth.setConfig(static_cast<int>(cylinders), twoStroke != JNI_FALSE, angles,
-                            angleCount, static_cast<int>(exhaustType),
-                            static_cast<int>(defaultGear), ignitionEnabled != JNI_FALSE,
-                            static_cast<float>(redlineRpm));
+    engine->synth.setConfig(
+            static_cast<int>(cylinders), angles, angleCount,
+            static_cast<int>(defaultGear), ignitionEnabled != JNI_FALSE,
+            static_cast<float>(redlineRpm), static_cast<float>(idleRpm),
+            static_cast<float>(revResponse), static_cast<float>(engineBrakeIntensity),
+            static_cast<float>(revLimitFreqHz), static_cast<float>(combustionCrispness),
+            static_cast<float>(exhaustFlow), static_cast<float>(toneThickness),
+            static_cast<float>(exhaustFreqHz), static_cast<float>(exhaustResonance),
+            static_cast<float>(exhaustOpenness),
+            static_cast<float>(highRpmHowl), static_cast<float>(intakeRoar),
+            static_cast<float>(exhaustBass),
+            backfireEnabled != JNI_FALSE,
+            static_cast<float>(backfireFrequency), static_cast<float>(backfireIntensity),
+            static_cast<float>(backfireTone), static_cast<int>(backfireMaxPops));
 }
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_1note_1sim_audio_NativeAudioBridge_nativeSetControls(
         JNIEnv*, jobject, jlong handle, jfloat throttle, jint gear, jboolean ignitionEnabled,
-        jfloat masterGain, jboolean blip) {
+        jfloat masterGain) {
     NativeEngine* engine = engineFromHandle(handle);
     if (engine == nullptr) return;
     engine->synth.setControls(static_cast<float>(throttle), static_cast<int>(gear),
-                              ignitionEnabled != JNI_FALSE, static_cast<float>(masterGain),
-                              blip != JNI_FALSE);
+                              ignitionEnabled != JNI_FALSE, static_cast<float>(masterGain));
 }
 
 JNIEXPORT void JNICALL

@@ -72,6 +72,9 @@ DEFAULT_RULE_CATEGORIES: List[Dict[str, object]] = [
             "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
             "Cargo.lock", "poetry.lock", "Pipfile.lock", "composer.lock", "go.sum",
             "tsconfig.tsbuildinfo", "*.eslintcache",
+            "gradlew", "gradlew.bat", "gradle-wrapper.jar",
+            "ic_launcher*.xml", "backup_rules.xml", "data_extraction_rules.xml",
+            "ExampleUnitTest.kt", "ExampleInstrumentedTest.kt",
         ],
     },
     {
@@ -115,7 +118,7 @@ LANG_MAP = {
     ".html": "html", ".htm": "html", ".css": "css", ".scss": "scss", ".less": "less",
     ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
     ".xml": "xml", ".md": "markdown", ".sql": "sql", ".graphql": "graphql",
-    ".vue": "vue", ".svelte": "svelte",
+    ".vue": "vue", ".svelte": "svelte", ".kts": "kotlin", ".keep": "text",
 }
 
 
@@ -260,7 +263,7 @@ class TreePacker:
         output_format: str = "markdown",
         include_tree: bool = True,
         include_content: bool = True,
-        line_numbers: bool = False,
+        line_numbers: bool = True,
         show_excluded: bool = False,
         scan_pruned_dirs: bool = False,
     ) -> None:
@@ -713,7 +716,9 @@ def run_interactive(packer: TreePacker) -> None:
             )
         elif cmd == "d" and arg:
             prefix = arg.rstrip("/") + "/"
+            # matched = [it for it in packer.items if it.rel_path.startswith(prefix) or arg in it.rel_path]
             matched = [it for it in packer.items if it.rel_path.startswith(prefix) or arg in it.rel_path]
+
             if not matched:
                 print(f"找不到符合 '{arg}' 的檔案。")
             else:

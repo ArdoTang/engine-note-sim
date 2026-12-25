@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -54,7 +55,12 @@ fun RpmReadout(
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Reserve fixed height so rev-limit/backfire pills never shift the Tachometer vertically.
+        Row(
+            modifier = Modifier.height(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (revLimit) {
                 StatusPill(text = "斷油", color = DashboardPalette.ShiftRed)
             }

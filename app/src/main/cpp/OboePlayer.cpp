@@ -42,10 +42,11 @@ bool OboePlayer::openStreamLocked() {
         synth_->prepare(sampleRate, channelCount);
     }
 
-    // Best-effort double-buffer sizing for latency vs. underrun safety.
+    // Triple-buffer burst sizing reduces occasional xrun clicks/pops on real Android devices
+    // while keeping low latency (typically ~12-16 ms).
     const int32_t framesPerBurst = stream->getFramesPerBurst();
     if (framesPerBurst > 0) {
-        const int32_t target = framesPerBurst * 2;
+        const int32_t target = framesPerBurst * 3;
         const oboe::Result sizeResult = stream->setBufferSizeInFrames(target);
         if (sizeResult != oboe::Result::OK) {
             __android_log_print(ANDROID_LOG_WARN, kLogTag,

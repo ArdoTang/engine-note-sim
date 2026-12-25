@@ -42,6 +42,7 @@ import com.example.engine_note_sim.EngineViewModel
 import com.example.engine_note_sim.model.EngineConfig
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -85,13 +86,16 @@ fun DashboardRoute(
         backfireProvider = { telemetry.backfire },
         waveformProvider = { telemetry.waveform },
         onThrottleChange = viewModel::setThrottle,
-        onBlipChange = viewModel::setBlip,
         onShiftUp = {
             viewModel.shiftUp()
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         },
         onShiftDown = {
             viewModel.shiftDown()
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        },
+        onToggleIgnition = {
+            viewModel.updateConfig { it.copy(ignitionEnabled = !it.ignitionEnabled) }
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         },
         onOpenTuning = { showTuning = true },
@@ -117,9 +121,9 @@ fun DashboardScreen(
     backfireProvider: () -> Boolean,
     waveformProvider: () -> FloatArray,
     onThrottleChange: (Float) -> Unit,
-    onBlipChange: (Boolean) -> Unit,
     onShiftUp: () -> Unit,
     onShiftDown: () -> Unit,
+    onToggleIgnition: () -> Unit,
     onOpenTuning: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -140,7 +144,7 @@ fun DashboardScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "ENGINE NOTE SIM",
                         color = DashboardPalette.TextPrimary,
@@ -149,26 +153,58 @@ fun DashboardScreen(
                         letterSpacing = 1.5.sp,
                     )
                     Text(
-                        text = "${config.cylinders}缸 · ${if (config.twoStroke) "二衝程" else "四衝程"} · ${config.exhaustType.label}",
+                        text = "${config.cylinders}缸 · ${config.crankPreset.label} · 紅線 ${config.redlineRpm.roundToInt()} RPM",
                         color = DashboardPalette.TextSecondary,
                         fontSize = 11.sp,
                     )
                 }
-                FilledTonalButton(
-                    onClick = onOpenTuning,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, DashboardPalette.PanelBorder),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = DashboardPalette.Panel,
-                        contentColor = DashboardPalette.Accent,
-                    ),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "調校",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    FilledTonalButton(
+                        onClick = onToggleIgnition,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (config.ignitionEnabled) DashboardPalette.ShiftGreen else DashboardPalette.ShiftRed,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (config.ignitionEnabled) {
+                                DashboardPalette.ShiftGreen.copy(alpha = 0.16f)
+                            } else {
+                                DashboardPalette.ShiftRed.copy(alpha = 0.14f)
+                            },
+                            contentColor = if (config.ignitionEnabled) {
+                                DashboardPalette.ShiftGreen
+                            } else {
+                                DashboardPalette.ShiftRed
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = if (config.ignitionEnabled) "點火 ON" else "熄火",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenTuning,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, DashboardPalette.PanelBorder),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = DashboardPalette.Panel,
+                            contentColor = DashboardPalette.Accent,
+                        ),
+                    ) {
+                        Text(
+                            text = "調校",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
@@ -211,25 +247,19 @@ fun DashboardScreen(
                 )
             }
 
+            // Left: gear controls | Right: throttle zone (matches right-hand motorcycle twistgrip)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ThrottleZone(
-                    throttleProvider = throttleProvider,
-                    onThrottleChange = onThrottleChange,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
                 Column(
                     modifier = Modifier
-                        .width(84.dp)
+                        .width(104.dp)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     ShiftButton(
@@ -259,10 +289,11 @@ fun DashboardScreen(
                             .weight(1f),
                     )
                 }
-                BlipButton(
-                    onBlipChange = onBlipChange,
+                ThrottleZone(
+                    throttleProvider = throttleProvider,
+                    onThrottleChange = onThrottleChange,
                     modifier = Modifier
-                        .width(72.dp)
+                        .weight(1f)
                         .fillMaxHeight(),
                 )
             }
@@ -283,9 +314,9 @@ private fun DashboardScreenPreview() {
         backfireProvider = { true },
         waveformProvider = { previewWaveform },
         onThrottleChange = {},
-        onBlipChange = {},
         onShiftUp = {},
         onShiftDown = {},
+        onToggleIgnition = {},
         onOpenTuning = {},
     )
 }

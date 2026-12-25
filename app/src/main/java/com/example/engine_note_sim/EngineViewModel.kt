@@ -39,7 +39,6 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
     private var inForeground = false
     private var hasAudioFocus = false
     private var noisyMuted = false
-    private var blipHeld = false
 
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -101,12 +100,28 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
         NativeAudioBridge.nativeSetConfig(
             handle,
             config.cylinders,
-            config.twoStroke,
             config.ignitionAngles,
-            config.exhaustType.nativeId,
             config.defaultGear,
             config.ignitionEnabled,
-            config.redlineRpm
+            config.redlineRpm,
+            config.idleRpm,
+            config.revResponse,
+            config.engineBrakeIntensity,
+            config.revLimitFreqHz,
+            config.combustionCrispness,
+            config.exhaustFlow,
+            config.toneThickness,
+            config.exhaustFreqHz,
+            config.exhaustResonance,
+            config.exhaustOpenness,
+            config.highRpmHowl,
+            config.intakeRoar,
+            config.exhaustBass,
+            config.backfireEnabled,
+            config.backfireFrequency,
+            config.backfireIntensity,
+            config.backfireTone,
+            config.backfireMaxPops,
         )
     }
 
@@ -118,7 +133,6 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
             _gear.value,
             _config.value.ignitionEnabled,
             masterGain,
-            blipHeld
         )
     }
 
@@ -144,12 +158,48 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
     fun updateConfig(transform: (EngineConfig) -> EngineConfig) {
         val old = _config.value
         val rawUpdated = transform(old)
+        val safeCylinders = rawUpdated.cylinders.coerceIn(
+            EngineConfig.MIN_CYLINDERS,
+            EngineConfig.MAX_CYLINDERS
+        )
+        val validPresets = EngineConfig.crankPresetsFor(safeCylinders)
+        val safePresetId = if (validPresets.any { it.id == rawUpdated.crankPresetId }) {
+            rawUpdated.crankPresetId
+        } else {
+            validPresets.first().id
+        }
 
         val updated = rawUpdated.copy(
-            cylinders = rawUpdated.cylinders.coerceIn(EngineConfig.MIN_CYLINDERS, EngineConfig.MAX_CYLINDERS),
+            cylinders = safeCylinders,
+            crankPresetId = safePresetId,
             defaultGear = rawUpdated.defaultGear.coerceIn(EngineConfig.MIN_GEAR, EngineConfig.MAX_GEAR),
             redlineRpm = rawUpdated.redlineRpm.coerceIn(EngineConfig.MIN_REDLINE_RPM, EngineConfig.MAX_REDLINE_RPM),
-            ignitionAngleDeg = rawUpdated.ignitionAngleDeg.coerceIn(EngineConfig.MIN_IGNITION_ANGLE_DEG, EngineConfig.MAX_IGNITION_ANGLE_DEG)
+            idleRpm = rawUpdated.idleRpm.coerceIn(EngineConfig.MIN_IDLE_RPM, EngineConfig.MAX_IDLE_RPM),
+            revResponse = rawUpdated.revResponse.coerceIn(0f, 1f),
+            engineBrakeIntensity = rawUpdated.engineBrakeIntensity.coerceIn(0f, 1f),
+            revLimitFreqHz = rawUpdated.revLimitFreqHz.coerceIn(
+                EngineConfig.MIN_REV_LIMIT_FREQ_HZ,
+                EngineConfig.MAX_REV_LIMIT_FREQ_HZ
+            ),
+            combustionCrispness = rawUpdated.combustionCrispness.coerceIn(0f, 1f),
+            exhaustFlow = rawUpdated.exhaustFlow.coerceIn(0f, 1f),
+            toneThickness = rawUpdated.toneThickness.coerceIn(0f, 1f),
+            exhaustFreqHz = rawUpdated.exhaustFreqHz.coerceIn(
+                EngineConfig.MIN_EXHAUST_FREQ_HZ,
+                EngineConfig.MAX_EXHAUST_FREQ_HZ
+            ),
+            exhaustResonance = rawUpdated.exhaustResonance.coerceIn(0f, 1f),
+            exhaustOpenness = rawUpdated.exhaustOpenness.coerceIn(0f, 1f),
+            highRpmHowl = rawUpdated.highRpmHowl.coerceIn(0f, 1f),
+            intakeRoar = rawUpdated.intakeRoar.coerceIn(0f, 1f),
+            exhaustBass = rawUpdated.exhaustBass.coerceIn(0f, 1f),
+            backfireFrequency = rawUpdated.backfireFrequency.coerceIn(0f, 1f),
+            backfireIntensity = rawUpdated.backfireIntensity.coerceIn(0f, 1f),
+            backfireTone = rawUpdated.backfireTone.coerceIn(0f, 1f),
+            backfireMaxPops = rawUpdated.backfireMaxPops.coerceIn(
+                EngineConfig.MIN_BACKFIRE_MAX_POPS,
+                EngineConfig.MAX_BACKFIRE_MAX_POPS
+            ),
         )
 
         if (updated == old) return
@@ -181,11 +231,6 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
 
     fun setThrottle(value: Float) {
         _throttle = value.coerceIn(0f, 1f)
-        pushControls(currentGain())
-    }
-
-    fun setBlip(active: Boolean) {
-        blipHeld = active
         pushControls(currentGain())
     }
 
@@ -241,6 +286,6 @@ class EngineViewModel(application: Application) : AndroidViewModel(application),
     }
 
     companion object {
-        const val ACTIVE_GAIN = 0.85f
+        const val ACTIVE_GAIN = 1.0f
     }
 }
