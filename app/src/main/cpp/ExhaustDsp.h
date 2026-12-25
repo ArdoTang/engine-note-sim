@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <vector>
 
-// Fast, bounded soft-clip approximation. Input clamped to avoid blow-up.
 inline float fastTanh(float x) noexcept {
     if (x > 3.0f) x = 3.0f;
     else if (x < -3.0f) x = -3.0f;
@@ -11,16 +10,13 @@ inline float fastTanh(float x) noexcept {
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
-// Bounded asymmetric soft-shaper producing warm even harmonics (2nd, 4th, 6th)
-// typical of real four-stroke exhaust pressure waves. Always pair with DC blocker.
-inline float warmExhaustShape(float x, float bias = 0.22f) noexcept {
+inline float warmExhaustShape(float x, float bias = 0.18f) noexcept {
     const float absX = x < 0.0f ? -x : x;
     const float asym = x + (bias * x * x) / (1.0f + absX);
     return fastTanh(asym);
 }
 
 // 2nd-order RBJ Biquad filter (Direct Form II Transposed), -12 dB/oct.
-// Allocation-free, lock-free, NaN-guarded.
 struct Biquad {
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
     float a1 = 0.0f, a2 = 0.0f;
@@ -40,17 +36,15 @@ struct Biquad {
 
     void setLowPass(float hz, float q, float sr) noexcept;
     void setLowShelf(float hz, float gainDb, float slope, float sr) noexcept;
+    void setHighShelf(float hz, float gainDb, float slope, float sr) noexcept;
     void setPeaking(float hz, float q, float gainDb, float sr) noexcept;
 };
 
-// Upgraded sportbike exhaust resonator:
-// - Parallel feedback comb filters (header + muffler cavity resonance)
-// - Bounded even-harmonic asymmetric saturation (warm meaty 4-stroke body)
-// - 2nd-order Biquad Formant Bank (-12 dB/oct):
-//     1. Header diameter Peaking EQ (55..200 Hz fundamental x 2.0)
-//     2. Muffler body Low-Shelf (deep 1000cc bass weight)
-//     3. Dynamic high-RPM metallic Howl Peaking EQ (950..2600 Hz)
-//     4. 2nd-order Openness Low-Pass (baffled stock <-> straight-through)
+// Exhaust waveguide resonator:
+// - 4-tube prime-ratio coupled waveguide with dynamic exhaust-gas temp scaling
+// - Exhaust valve boundary modulation (open vents energy, closed reflects)
+// - Separated Biquad formant bank (header EQ, phone-audible low-mid bass,
+//   chest roar, dynamic high-RPM howl, tilt shelf, and 2-pole openness LP)
 class ExhaustDsp {
 public:
     static constexpr int kNumCombs = 4;
@@ -60,7 +54,8 @@ public:
     void prepare(int32_t sampleRate) noexcept;
 
     void setParams(float freqHz, float resonance, float openness, int cylinders,
-                   float howl = 0.72f, float bass = 0.60f, float rpmNorm = 0.0f) noexcept;
+                   float howl = 0.72f, float bass = 0.60f, float rpmNorm = 0.0f,
+                   float thickness = 0.60f, float throttle = 0.0f) noexcept;
 
     float process(float in, float valveOpen = 0.0f) noexcept;
 
@@ -85,18 +80,19 @@ private:
     Biquad bodyShelf_;
     Biquad chestPeak_;
     Biquad howlPeak_;
+    Biquad tiltShelf_;
     Biquad pipeLp_;
 
-    float currentFreqHz_ = -1.0f;
+    float currentEffectiveFreq_ = -1.0f;
 
     float targetFreq_ = 118.0f;
-    float targetFeedback_ = 0.45f;
+    float targetFeedback_ = 0.42f;
     float targetDampCoef_ = 0.16f;
     float targetGain_ = 1.05f;
     float targetDryMix_ = 0.35f;
     float targetWetMix_ = 0.72f;
 
-    float feedback_ = 0.45f;
+    float feedback_ = 0.42f;
     float dampCoef_ = 0.16f;
     float gain_ = 1.05f;
     float dryMix_ = 0.35f;
@@ -105,5 +101,5 @@ private:
     float smoothCoef_ = 0.005f;
     bool updated_ = false;
 
-    void applyDelayLengths() noexcept;
+    void applyDelayLengths(float effFreqHz) noexcept;
 };

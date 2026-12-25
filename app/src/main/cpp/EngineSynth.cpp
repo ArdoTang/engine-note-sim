@@ -6,12 +6,11 @@
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
-// Wider sportbike gear ratio spread so every upshift drops & every downshift jumps distinctly:
-// 1->2 (-30%), 2->3 (-27%), 3->4 (-24%), 4->5 (-23%), 5->6 (-22%).
+constexpr float kCycleDeg = 720.0f;
 constexpr float kGearRatios[6] = {3.40f, 2.38f, 1.74f, 1.32f, 1.02f, 0.80f};
 constexpr float kFinalDrive = 7.8f;
 constexpr float kWheelRadius = 0.315f;
-constexpr float kVehicleMass = 280.0f;  // 摩托車含騎士
+constexpr float kVehicleMass = 280.0f;
 constexpr float kDrivetrainEff = 0.9f;
 
 inline float clampf(float v, float lo, float hi) noexcept {
@@ -28,6 +27,12 @@ inline float onePoleLpCoef(float hz, float sr) noexcept {
 
 inline float onePoleHpAlpha(float hz, float sr) noexcept {
     return clampf(std::exp(-kTwoPi * hz / sr), 0.0f, 0.999f);
+}
+
+inline float wrap720(float deg) noexcept {
+    float d = std::fmod(deg, kCycleDeg);
+    if (d < 0.0f) d += kCycleDeg;
+    return d;
 }
 }  // namespace
 
@@ -58,7 +63,6 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     exhaust_.prepare(sampleRate_);
 
     const float sr = static_cast<float>(sampleRate_);
-    // ~28 Hz DC blockers eliminate unipolar buildup and keep waveform centered at 0.
     preExhaustDc_.prepare(28.0f, sr);
     masterDc_.prepare(26.0f, sr);
 
@@ -66,28 +70,22 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     gainSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.020f * sr)), 0.0f, 1.0f);
     paramSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.018f * sr)), 0.0f, 1.0f);
 
-    // Anti-pop smoothers for rev limiter gate (~2.0 ms), ignition toggle (~6 ms), backfire onset (~1.5 ms).
     sparkGateSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0025f * sr)), 0.005f, 1.0f);
-    ignitionMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0060f * sr)), 0.002f, 1.0f);
+    combustMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0080f * sr)), 0.002f, 1.0f);
+    motoringMixCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0250f * sr)), 0.001f, 1.0f);
     popSigSmoothCoef_ = clampf(1.0f - std::exp(-1.0f / (0.0020f * sr)), 0.01f, 1.0f);
+    ignitionAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.00055f * sr)), 0.015f, 1.0f);
 
-    // ~0.48 ms attack keeps ignition crisp while eliminating digital crackling/aliasing.
-    ignitionAttackCoef_ = clampf(1.0f - std::exp(-1.0f / (0.00048f * sr)), 0.015f, 1.0f);
+    crackHpCoef_ = onePoleHpAlpha(680.0f, sr);
+    crackLpCoef_ = onePoleLpCoef(2800.0f, sr);
+    flowHpCoef_ = onePoleHpAlpha(620.0f, sr);
+    flowLpCoef_ = onePoleLpCoef(2100.0f, sr);
+    intakeHpCoef_ = onePoleHpAlpha(750.0f, sr);
+    intakeLpCoef_ = onePoleLpCoef(2400.0f, sr);
 
-    // Combustion crack transient bandpass (~520-3400 Hz).
-    crackDecay_ = std::exp(-1.0f / (0.0034f * sr));
-    crackHpCoef_ = onePoleHpAlpha(520.0f, sr);
-    crackLpCoef_ = onePoleLpCoef(3400.0f, sr);
+    blockLpCoef_ = onePoleLpCoef(215.0f, sr);
+    motoringLpCoef_ = onePoleLpCoef(360.0f, sr);
 
-    // Exhaust gas flow noise bandpass (~550-2400 Hz), pulse-modulated per firing.
-    flowHpCoef_ = onePoleHpAlpha(550.0f, sr);
-    flowLpCoef_ = onePoleLpCoef(2400.0f, sr);
-
-    // Throttle-dependent airbox intake roar (~850-2800 Hz bandpass).
-    intakeHpCoef_ = onePoleHpAlpha(850.0f, sr);
-    intakeLpCoef_ = onePoleLpCoef(2800.0f, sr);
-
-    // Shorter, punchier backfire decay so consecutive pops never smear into mud.
     popEnvDecay_ = std::exp(-1.0f / (0.024f * sr));
     popCrackDecay_ = std::exp(-1.0f / (0.0055f * sr));
 
@@ -132,12 +130,10 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     smoothedBackfireTone_ = localBackfireTone_;
 
     sparkGateSmooth_ = 1.0f;
-    ignitionMix_ = 1.0f;
+    combustMix_ = 1.0f;
+    motoringMix_ = 1.0f;
     popSigSmooth_ = 0.0f;
-
-    const float initLpHz = 520.0f * std::pow(9600.0f / 520.0f, smoothedToneThickness_);
-    masterLpCoef_ = onePoleLpCoef(initLpHz, sr);
-    masterMakeupGain_ = 1.85f;
+    masterMakeupGain_ = 1.80f;
 
     const float initPopLpHz = 420.0f * std::pow(1800.0f / 420.0f, smoothedBackfireTone_);
     popLpCoef_ = onePoleLpCoef(initPopLpHz, sr);
@@ -167,19 +163,21 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     overRevPopCooldown_ = 0.0f;
     backfireUiHoldSamples_ = 0;
     blockLpState_ = 0.0f;
+    motoringLpState_ = 0.0f;
     turbLpState_ = 0.0f;
     controlCounter_ = 0;
 
     crankAngle_ = 0.0;
+    for (int i = 0; i < kMaxCylinders; ++i) cylJitter_[i] = 1.0f;
+
     ignitionFast_ = 0.0f;
     ignitionSlow_ = 0.0f;
     ignitionSmooth_ = 0.0f;
     pulseJitterDecay_ = 1.0f;
-    lastPulseAmp_ = 1.0f;
 
     thumpPhase_ = 0.0f;
     thumpEnv_ = 0.0f;
-    thumpFreqHz_ = 115.0f;
+    thumpFreqHz_ = 110.0f;
 
     crackEnv_ = 0.0f;
     crackHpPrevIn_ = 0.0f;
@@ -195,16 +193,16 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     intakeHpState_ = 0.0f;
     intakeLpState_ = 0.0f;
 
-    fireIndex_ = 0;
+    // 256-sample asymmetric combustion pressure pulse (sharp rise, smooth blowdown tail).
     {
         double sum = 0.0;
         for (int i = 0; i < kCombustionTableSize; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(kCombustionTableSize);
-            // Asymmetric real-world cylinder pressure pulse: sharp combustion rise, rounded expansion tail.
-            const float rise = 1.0f - std::exp(-t * 18.0f);
-            const float decay = std::exp(-t * 4.2f);
-            const float body = rise * decay * (1.0f + 0.35f * std::sin(kTwoPi * t * 2.0f));
-            const float val = body - 0.12f * std::sin(kTwoPi * t);
+            const float rise = 1.0f - std::exp(-t * 20.0f);
+            const float decay = std::exp(-t * 4.8f);
+            const float window = std::sin(kPi * t);
+            const float val = rise * decay * (0.65f + 0.35f * window) *
+                              (1.0f + 0.28f * std::sin(kTwoPi * t * 2.0f));
             combustionTable_[i] = val;
             sum += val;
         }
@@ -218,7 +216,7 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
             combustionTable_[i] /= maxAbs;
         }
     }
-    firingPhase_ = 0.0f;
+
     crankSinePhase_ = 0.0f;
     subOctavePhase_ = 0.0f;
 
@@ -234,7 +232,6 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     multiPopDelay_ = 0;
     multiPopCount_ = 0;
     lcgState_ = 0x12345678u;
-    masterLpState_ = 0.0f;
 
     decimateStride_ = std::max(1, sampleRate_ / 8000);
     decimateCounter_ = 0;
@@ -258,6 +255,15 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
 
     lastConfigVersion_ = 0xFFFFFFFFu;
     prepared_ = true;
+}
+
+float EngineSynth::lookupCombustion(float normPhase) const noexcept {
+    const float clamped = clampf(normPhase, 0.0f, 0.9999f);
+    const float pos = clamped * static_cast<float>(kCombustionTableSize - 1);
+    const int i0 = static_cast<int>(pos);
+    const int i1 = std::min(i0 + 1, kCombustionTableSize - 1);
+    const float frac = pos - static_cast<float>(i0);
+    return combustionTable_[i0] + (combustionTable_[i1] - combustionTable_[i0]) * frac;
 }
 
 void EngineSynth::setConfig(int cylinders, const float* ignitionAnglesDeg, int angleCount,
@@ -321,7 +327,7 @@ void EngineSynth::applyConfigIfChanged() noexcept {
     localAngleCount_ = clampi(cfgAngleCount_.load(std::memory_order_relaxed), 0, kMaxIgnitionAngles);
     for (int i = 0; i < kMaxIgnitionAngles; ++i) {
         localAngles_[i] = (i < localAngleCount_)
-                                  ? cfgIgnitionAngles_[i].load(std::memory_order_relaxed)
+                                  ? wrap720(cfgIgnitionAngles_[i].load(std::memory_order_relaxed))
                                   : 0.0f;
     }
     localDefaultGear_ = clampi(cfgDefaultGear_.load(std::memory_order_relaxed), 1, kNumGears);
@@ -355,7 +361,6 @@ void EngineSynth::applyConfigIfChanged() noexcept {
 }
 
 float EngineSynth::torqueFactor(float rpm) const noexcept {
-    // High-revving sportbike torque curve tuned to pull strongly all the way to 20,000 RPM.
     if (rpm < 2000.0f) return 0.78f + 0.12f * (rpm / 2000.0f);
     if (rpm < 9500.0f) {
         const float t = (rpm - 2000.0f) / 7500.0f;
@@ -384,14 +389,10 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
     const float dt = static_cast<float>(kControlTickSamples) / static_cast<float>(sampleRate_);
     const float redline = clampf(localRedlineRpm_, 4000.0f, 20000.0f);
     const float idleRpm = clampf(localIdleRpm_, 900.0f, 2500.0f);
-    // Pure numerical safety ceiling: allows real mechanical over-rev on downshift!
     const float safetyMaxRpm = std::min(30000.0f, std::max(redline * 1.65f, 26000.0f));
     const bool throttleClosed = (effThrottle < 0.04f);
-
-    // User-tunable rev response multiplier (0.0 -> 0.25x relaxed/heavy, 1.0 -> 1.30x snappy).
     const float revScale = 0.25f + 1.05f * smoothedRevResponse_;
 
-    // Handle gear transitions cleanly: preserve wheel speed (no slipper-clutch clamping!).
     if (gear_ != prevGear_ && prevGear_ >= 1 && gear_ >= 1) {
         const float wheelRpm = (speedMps_ / (kTwoPi * kWheelRadius)) * 60.0f;
         const float oldRatio = kGearRatios[prevGear_ - 1] * kFinalDrive;
@@ -400,9 +401,6 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         const float projectedCoupledRpm = wheelRpm * newRatio;
         const bool isDownshift = (gear_ < prevGear_);
 
-        // Unified gear-ratio target calculation for BOTH upshift and downshift:
-        // uses the exact same ratio step and smoothly sweeps via clutch/flywheel inertia (~110 ms),
-        // never teleporting in a single frame!
         if (isDownshift) {
             const float ratioTarget = std::max(projectedCoupledRpm, rpm_ * stepFactor);
             shiftTargetRpm_ = clampf(ratioTarget, idleRpm, safetyMaxRpm * 0.95f);
@@ -410,8 +408,10 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
             if (projectedCoupledRpm > redline) {
                 revLimitActive_ = true;
                 autoBlipTimer_ = 0.0f;
-            } else if (ignitionEnabled && smoothedThrottle_ < 0.35f && projectedCoupledRpm < redline * 0.98f) {
-                const float rpmFactor = clampf((std::max(rpm_, projectedCoupledRpm) - idleRpm) / 9000.0f, 0.0f, 1.0f);
+            } else if (ignitionEnabled && smoothedThrottle_ < 0.35f &&
+                       projectedCoupledRpm < redline * 0.98f) {
+                const float rpmFactor =
+                        clampf((std::max(rpm_, projectedCoupledRpm) - idleRpm) / 9000.0f, 0.0f, 1.0f);
                 autoBlipDuration_ = 0.16f + 0.05f * rpmFactor;
                 autoBlipTimer_ = autoBlipDuration_;
                 autoBlipPeak_ = 0.62f + 0.26f * rpmFactor;
@@ -422,18 +422,20 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
             shiftBlendTimer_ = 0.13f;
             lastShiftWasDownshift_ = true;
         } else {
-            // Upshift: exact symmetric inverse ratio step using the same smooth clutch curve.
             autoBlipTimer_ = 0.0f;
             if (ignitionEnabled && effThrottle < 0.18f && rpm_ <= idleRpm + 260.0f) {
-                // Idle upshift: clutch bite momentarily drags RPM below idle,
-                // then ECU idle air control recovers at a gear-dependent rate.
                 upshiftDipTimer_ = 0.12f + 0.03f * static_cast<float>(gear_ - 1);
                 upshiftRecoveryTarget_ = idleRpm;
-                upshiftRecoveryRate_ = clampf(2200.0f - 250.0f * static_cast<float>(gear_ - 1), 800.0f, 2200.0f);
-                shiftTargetRpm_ = std::max(idleRpm * 0.72f, rpm_ * (0.76f + 0.12f * clampf(stepFactor, 0.55f, 0.90f)));
+                upshiftRecoveryRate_ =
+                        clampf(2200.0f - 250.0f * static_cast<float>(gear_ - 1), 800.0f, 2200.0f);
+                shiftTargetRpm_ = std::max(
+                        idleRpm * 0.72f,
+                        rpm_ * (0.76f + 0.12f * clampf(stepFactor, 0.55f, 0.90f)));
                 shiftTargetTimer_ = 0.08f;
             } else {
-                const float ratioTarget = std::max(idleRpm * 0.85f, std::min(rpm_ * stepFactor, std::max(projectedCoupledRpm, rpm_ * stepFactor)));
+                const float ratioTarget = std::max(
+                        idleRpm * 0.85f,
+                        std::min(rpm_ * stepFactor, std::max(projectedCoupledRpm, rpm_ * stepFactor)));
                 shiftTargetRpm_ = clampf(ratioTarget, idleRpm * 0.85f, safetyMaxRpm * 0.95f);
                 shiftTargetTimer_ = 0.12f;
                 upshiftDipTimer_ = 0.0f;
@@ -449,15 +451,9 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         shiftTargetTimer_ = 0.0f;
     }
 
-    if (shiftTargetTimer_ > 0.0f) {
-        shiftTargetTimer_ = std::max(0.0f, shiftTargetTimer_ - dt);
-    }
+    if (shiftTargetTimer_ > 0.0f) shiftTargetTimer_ = std::max(0.0f, shiftTargetTimer_ - dt);
+    if (shiftBlendTimer_ > 0.0f) shiftBlendTimer_ = std::max(0.0f, shiftBlendTimer_ - dt);
 
-    if (shiftBlendTimer_ > 0.0f) {
-        shiftBlendTimer_ = std::max(0.0f, shiftBlendTimer_ - dt);
-    }
-
-    // Periodic rev limiter: crisp ON/OFF cadence; strictly cut when mechanically over-revving.
     if (!ignitionEnabled) {
         revLimitActive_ = false;
         revLimitGateOpen_ = true;
@@ -476,7 +472,6 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
     if (overRevPopCooldown_ > 0.0f) overRevPopCooldown_ = std::max(0.0f, overRevPopCooldown_ - dt);
     if (mechOverRev) {
         if (mechOverRevTimer_ <= 0.0f) {
-            // Entering downshift/mechanical over-rev: schedule 1-3 spaced residual-fuel pops.
             overRevPopsLeft_ = clampi(localBackfireMaxPops_, 1, 3);
             overRevPopCooldown_ = 0.015f;
         }
@@ -492,12 +487,12 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         if (mechOverRev) {
             revLimitGateOpen_ = false;
             const bool canInitialPop = (overRevPopsLeft_ > 0 && overRevPopCooldown_ <= 0.0f);
-            const bool canSporadicPop = (mechOverRevTimer_ >= 0.32f && overRevPopCooldown_ <= 0.0f &&
-                                         smoothedBackfireFreq_ > 0.08f &&
-                                         (nextLcg() & 0xFFu) < static_cast<uint32_t>(4 + 14 * smoothedBackfireFreq_));
+            const bool canSporadicPop =
+                    (mechOverRevTimer_ >= 0.32f && overRevPopCooldown_ <= 0.0f &&
+                     smoothedBackfireFreq_ > 0.08f &&
+                     (nextLcg() & 0xFFu) < static_cast<uint32_t>(4 + 14 * smoothedBackfireFreq_));
             if ((canInitialPop || canSporadicPop) &&
-                localBackfireEnabled_ && smoothedBackfireIntensity_ > 0.05f &&
-                popEnv_ < 0.16f) {
+                localBackfireEnabled_ && smoothedBackfireIntensity_ > 0.05f && popEnv_ < 0.16f) {
                 popBoomPhase_ = 0.0f;
                 popEnv_ = 0.50f + 0.42f * smoothedBackfireIntensity_;
                 popCrackEnv_ = 0.72f + 0.28f * smoothedBackfireIntensity_;
@@ -515,15 +510,12 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         } else {
             revLimitPhase_ += smoothedRevLimitFreqHz_ * dt;
             if (revLimitPhase_ >= 1.0f) revLimitPhase_ -= std::floor(revLimitPhase_);
-            // Cleaner 36% duty cycle gives distinct "da-da-da" gaps without overlapping pops.
             revLimitGateOpen_ = (revLimitPhase_ < 0.36f);
         }
 
-        // Only fire a light, short limiter pop when previous pop has mostly decayed (prevents muddy overlap!).
         if (!mechOverRev && prevRevLimitGateOpen_ && !revLimitGateOpen_ && !throttleClosed &&
-            localBackfireEnabled_ && smoothedBackfireIntensity_ > 0.08f &&
-            popEnv_ < 0.14f) {
-            if ((nextLcg() & 3u) < 2u) {  // ~50% of cut cycles for organic rhythm
+            localBackfireEnabled_ && smoothedBackfireIntensity_ > 0.08f && popEnv_ < 0.14f) {
+            if ((nextLcg() & 3u) < 2u) {
                 popBoomPhase_ = 0.0f;
                 popEnv_ = 0.26f + 0.30f * smoothedBackfireIntensity_;
                 popCrackEnv_ = 0.45f + 0.38f * smoothedBackfireIntensity_;
@@ -538,7 +530,6 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         prevRevLimitGateOpen_ = true;
     }
 
-    // Engine torque at crank (Nm), scaled by user's revResponse parameter.
     float torque = 0.0f;
     if (ignitionEnabled && (!revLimitActive_ || revLimitGateOpen_)) {
         torque = torqueFactor(rpm_) * 128.0f * effThrottle * revScale;
@@ -560,9 +551,7 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
                 const float dOmega = (torque - friction) / inertia;
                 const float omega = rpm_ * kTwoPi / 60.0f + dOmega * dt;
                 rpm_ = omega * 60.0f / kTwoPi;
-                if (rpm_ < idleRpm * 0.96f && throttleClosed) {
-                    rpm_ = idleRpm * 0.96f;
-                }
+                if (rpm_ < idleRpm * 0.96f && throttleClosed) rpm_ = idleRpm * 0.96f;
             }
         } else {
             rpm_ = rpm_ - 3200.0f * dt;
@@ -575,14 +564,11 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         const float ratio = kGearRatios[gear_ - 1] * kFinalDrive;
         const float gearRatioNorm = kGearRatios[gear_ - 1] / kGearRatios[0];
         const float brakeMult = 0.04f + 2.56f * smoothedEngineBrake_;
-        const float effectiveClosedFactor = mechOverRev ? 1.0f : (1.0f - effThrottle);
+        const float effectiveClosedFactor = (mechOverRev || !ignitionEnabled) ? 1.0f : (1.0f - effThrottle);
 
         float force = torque * ratio * kDrivetrainEff / kWheelRadius;
         if (force > 5200.0f) force = 5200.0f;
-
-        if (revLimitActive_ && rpm_ >= redline) {
-            force = 0.0f;
-        }
+        if (revLimitActive_ && rpm_ >= redline) force = 0.0f;
 
         const float drag = 0.14f * speedMps_ * speedMps_;
         const float rolling = speedMps_ > 0.05f ? 32.0f : 0.0f;
@@ -594,7 +580,7 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
 
         float accel = (force - (drag + rolling + engineBrakeForce)) / kVehicleMass;
 
-        if ((throttleClosed || mechOverRev) && speedMps_ > 0.05f) {
+        if ((throttleClosed || mechOverRev || !ignitionEnabled) && speedMps_ > 0.05f) {
             const float rpmRatio =
                     clampf((rpm_ - idleRpm) / std::max(redline - idleRpm, 1000.0f), 0.0f, 1.5f);
             float overrunRpmDrop = 0.0f;
@@ -619,16 +605,12 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
 
         if (!ignitionEnabled) {
             clutchLocked_ = false;
-            rpm_ = rpm_ - 3200.0f * dt;
+            rpm_ = rpm_ - (2400.0f + 1200.0f * smoothedEngineBrake_) * dt;
         } else if (shiftTargetTimer_ > 0.0f) {
-            // Unified smooth clutch-engagement ramp for BOTH upshift and downshift:
-            // whips rapidly (~22/s => ~90-130 ms sweep) with zero single-frame teleport.
             const float rampRate = lastShiftWasDownshift_ ? 22.0f : 20.0f;
             rpm_ += (shiftTargetRpm_ - rpm_) * std::min(1.0f, rampRate * dt);
             if (lastShiftWasDownshift_ && rpm_ >= redline) revLimitActive_ = true;
-            if (std::fabs(shiftTargetRpm_ - rpm_) < 45.0f) {
-                shiftTargetTimer_ = 0.0f;
-            }
+            if (std::fabs(shiftTargetRpm_ - rpm_) < 45.0f) shiftTargetTimer_ = 0.0f;
         } else if (upshiftDipTimer_ > 0.0f && throttleClosed && ignitionEnabled) {
             upshiftDipTimer_ = std::max(0.0f, upshiftDipTimer_ - dt);
             if (rpm_ < upshiftRecoveryTarget_) {
@@ -645,9 +627,7 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
             }
             if (coupledRpm < idleRpm) clutchLocked_ = false;
         } else {
-            if (coupledRpm < idleRpm * 0.94f && effThrottle < 0.05f) {
-                clutchLocked_ = false;
-            }
+            if (coupledRpm < idleRpm * 0.94f && effThrottle < 0.05f) clutchLocked_ = false;
             if (!clutchLocked_ && shiftBlendTimer_ <= 0.0f &&
                 coupledRpm >= std::max(idleRpm, rpm_ - 120.0f)) {
                 clutchLocked_ = true;
@@ -659,11 +639,11 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
                 rpm_ += (coupledRpm - rpm_) * std::min(1.0f, 26.0f * dt);
                 if (coupledRpm - rpm_ < 60.0f) clutchLocked_ = true;
             } else {
-                // Strongly gear-dependent reflected inertia & load: 1st gear revs fast & snappy,
-                // 6th gear feels distinctly heavy and sluggish when pulling from low RPM.
                 const float gIdx = static_cast<float>(gear_ - 1);
                 const float slipInertia = 0.062f + 0.024f * gIdx + 0.0032f * gIdx * gIdx;
-                const float gearLoadDrag = (12.0f * gIdx) * (0.35f + 0.65f * clampf(rpm_ / std::max(redline, 1000.0f), 0.0f, 1.0f));
+                const float gearLoadDrag =
+                        (12.0f * gIdx) *
+                        (0.35f + 0.65f * clampf(rpm_ / std::max(redline, 1000.0f), 0.0f, 1.0f));
                 const float clutchDrag = clampf((rpm_ - coupledRpm) * 0.012f, 0.0f, 55.0f) *
                                          (0.18f * (1.0f - effThrottle));
                 const float netTorque = torque - friction * 0.65f - clutchDrag - gearLoadDrag;
@@ -676,11 +656,9 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
                 }
 
                 float nextRpm = rpm_ + dRpm;
-
                 if (shiftBlendTimer_ > 0.0f && (!lastShiftWasDownshift_ || coupledRpm > nextRpm)) {
                     nextRpm += (coupledRpm - nextRpm) * std::min(1.0f, 18.0f * dt);
                 }
-
                 if (nextRpm < coupledRpm) nextRpm = coupledRpm;
                 if (nextRpm < idleRpm) nextRpm = idleRpm;
                 rpm_ = nextRpm;
@@ -695,8 +673,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
     if (interleavedOut == nullptr || numFrames <= 0) return;
     if (!prepared_) {
         const int ch = channelCount_ > 0 ? channelCount_ : 1;
-        const int32_t total = numFrames * ch;
-        for (int32_t i = 0; i < total; ++i) interleavedOut[i] = 0.0f;
+        for (int32_t i = 0; i < numFrames * ch; ++i) interleavedOut[i] = 0.0f;
         return;
     }
 
@@ -707,50 +684,37 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
 
     const float sr = static_cast<float>(sampleRate_);
     const float dt = 1.0f / sr;
-    constexpr float cycleDeg = 720.0f;
     const int32_t channels = channelCount_;
 
     for (int32_t frame = 0; frame < numFrames; ++frame) {
-        // ---- Per-sample parameter smoothing ----
         smoothedThrottle_ += throttleSmoothCoef_ * (throttleTarget_ - smoothedThrottle_);
         smoothedGain_ += gainSmoothCoef_ * (masterGainTarget_ - smoothedGain_);
-        smoothedRevResponse_ +=
-                paramSmoothCoef_ * (localRevResponse_ - smoothedRevResponse_);
-        smoothedEngineBrake_ +=
-                paramSmoothCoef_ * (localEngineBrakeIntensity_ - smoothedEngineBrake_);
-        smoothedRevLimitFreqHz_ +=
-                paramSmoothCoef_ * (localRevLimitFreqHz_ - smoothedRevLimitFreqHz_);
+        smoothedRevResponse_ += paramSmoothCoef_ * (localRevResponse_ - smoothedRevResponse_);
+        smoothedEngineBrake_ += paramSmoothCoef_ * (localEngineBrakeIntensity_ - smoothedEngineBrake_);
+        smoothedRevLimitFreqHz_ += paramSmoothCoef_ * (localRevLimitFreqHz_ - smoothedRevLimitFreqHz_);
         smoothedCombustionCrispness_ +=
                 paramSmoothCoef_ * (localCombustionCrispness_ - smoothedCombustionCrispness_);
         smoothedExhaustFlow_ += paramSmoothCoef_ * (localExhaustFlow_ - smoothedExhaustFlow_);
-        smoothedToneThickness_ +=
-                paramSmoothCoef_ * (localToneThickness_ - smoothedToneThickness_);
-        smoothedHighRpmHowl_ +=
-                paramSmoothCoef_ * (localHighRpmHowl_ - smoothedHighRpmHowl_);
+        smoothedToneThickness_ += paramSmoothCoef_ * (localToneThickness_ - smoothedToneThickness_);
+        smoothedHighRpmHowl_ += paramSmoothCoef_ * (localHighRpmHowl_ - smoothedHighRpmHowl_);
         smoothedIntakeRoar_ += paramSmoothCoef_ * (localIntakeRoar_ - smoothedIntakeRoar_);
         smoothedExhaustBass_ += paramSmoothCoef_ * (localExhaustBass_ - smoothedExhaustBass_);
-        smoothedBackfireFreq_ +=
-                paramSmoothCoef_ * (localBackfireFrequency_ - smoothedBackfireFreq_);
+        smoothedBackfireFreq_ += paramSmoothCoef_ * (localBackfireFrequency_ - smoothedBackfireFreq_);
         smoothedBackfireIntensity_ +=
                 paramSmoothCoef_ * (localBackfireIntensity_ - smoothedBackfireIntensity_);
         smoothedBackfireTone_ += paramSmoothCoef_ * (localBackfireTone_ - smoothedBackfireTone_);
 
-        // Crisp auto downshift blip envelope (fast 18% attack, smooth 82% release).
         float autoBlipEnv = 0.0f;
         if (autoBlipTimer_ > 0.0f) {
             const float norm = 1.0f - (autoBlipTimer_ / std::max(autoBlipDuration_, 0.001f));
-            const float shaped = (norm < 0.18f)
-                                         ? (norm / 0.18f)
-                                         : (1.0f - (norm - 0.18f) / 0.82f);
+            const float shaped = (norm < 0.18f) ? (norm / 0.18f) : (1.0f - (norm - 0.18f) / 0.82f);
             autoBlipEnv = autoBlipPeak_ * clampf(shaped, 0.0f, 1.0f);
             autoBlipTimer_ = std::max(0.0f, autoBlipTimer_ - dt);
         }
 
         const float effThrottle = clampf(std::max(smoothedThrottle_, autoBlipEnv), 0.0f, 1.0f);
-        const float rpmNorm = clampf(rpm_ / 18000.0f, 0.0f, 1.15f);
-        const float rpmNormClamped = clampf(rpmNorm, 0.0f, 1.0f);
+        const float rpmNormClamped = clampf(rpm_ / 18000.0f, 0.0f, 1.0f);
 
-        // ---- Control-rate physics & filter coefficient updates (every 16 samples) ----
         if (controlCounter_ <= 0) {
             controlCounter_ = kControlTickSamples;
             const bool ignitionEnabled =
@@ -760,19 +724,12 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
 
             exhaust_.setParams(localExhaustFreqHz_, localExhaustResonance_,
                                localExhaustOpenness_, localCylinders_,
-                               smoothedHighRpmHowl_, smoothedExhaustBass_, rpmNormClamped);
+                               smoothedHighRpmHowl_, smoothedExhaustBass_,
+                               rpmNormClamped, smoothedToneThickness_, effThrottle);
 
-            // Wide master LP controlled directly by "尾段出口（明暗厚薄）" so sliding 0->100% is unmistakable.
-            const float lpHz = 420.0f * std::pow(10000.0f / 420.0f,
-                                                 clampf(smoothedToneThickness_, 0.0f, 1.0f));
-            masterLpCoef_ = onePoleLpCoef(lpHz, sr);
-            masterMakeupGain_ = 1.85f;
-
-            // Backfire tone LP cutoff (420 Hz deep boom .. 1800 Hz sharp rifle crack).
             const float popLpHz = 420.0f * std::pow(1800.0f / 420.0f, smoothedBackfireTone_);
             popLpCoef_ = onePoleLpCoef(popLpHz, sr);
 
-            // Overrun backfire triggering (completely silent when backfireEnabled is false).
             if (!localBackfireEnabled_ || smoothedBackfireIntensity_ <= 0.001f ||
                 smoothedBackfireFreq_ <= 0.001f) {
                 if (!localBackfireEnabled_) {
@@ -785,8 +742,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             } else if (ignitionEnabled && !revLimitActive_ && effThrottle < 0.08f &&
                        rpm_ > 3000.0f && popEnv_ < 0.12f) {
                 const float prob = 0.0006f + 0.0080f * smoothedBackfireFreq_;
-                const uint32_t r = nextLcg();
-                if ((r & 0xFFFFu) < static_cast<uint32_t>(prob * 65536.0f)) {
+                if ((nextLcg() & 0xFFFFu) < static_cast<uint32_t>(prob * 65536.0f)) {
                     const float intensity = smoothedBackfireIntensity_;
                     popBoomPhase_ = 0.0f;
                     popEnv_ = 0.48f + 0.48f * intensity;
@@ -797,14 +753,12 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
                     backfireUiHoldSamples_ = static_cast<int>(0.145f * sr);
                     const int maxPops = clampi(localBackfireMaxPops_, 1, 5);
                     if (maxPops > 1) {
-                        const uint32_t roll = nextLcg() & 15u;
                         const uint32_t thresh =
                                 static_cast<uint32_t>(4.0f + smoothedBackfireFreq_ * 10.0f);
-                        if (roll < thresh) {
-                            const int extra =
-                                    1 + static_cast<int>(nextLcg() %
+                        if ((nextLcg() & 15u) < thresh) {
+                            multiPopCount_ = 1 + static_cast<int>(
+                                                         nextLcg() %
                                                          static_cast<uint32_t>(maxPops - 1));
-                            multiPopCount_ = extra;
                             multiPopDelay_ = static_cast<int>(
                                     (0.048f + 0.025f * static_cast<float>(nextLcg() & 3u)) * sr);
                         }
@@ -828,169 +782,179 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         const bool ignitionEnabled =
                 localCfgIgnition_ && ctlIgnitionEnabled_.load(std::memory_order_relaxed);
         const bool sparkAllowed = ignitionEnabled && (!revLimitActive_ || revLimitGateOpen_);
-
-        // Smooth spark gate & ignition on/off envelopes to eliminate digital clicks.
-        // Never mute the engine during mechanical over-rev: pistons are still pumping loudly!
         const bool isOverRevAudio = ignitionEnabled && (rpm_ > localRedlineRpm_ + 100.0f);
-        const float gateTarget = sparkAllowed ? 1.0f : (isOverRevAudio ? 0.68f : 0.0f);
-        sparkGateSmooth_ += sparkGateSmoothCoef_ * (gateTarget - sparkGateSmooth_);
-        const float ignTarget = (ignitionEnabled && rpm_ > 30.0f) ? 1.0f : 0.0f;
-        ignitionMix_ += ignitionMixCoef_ * (ignTarget - ignitionMix_);
 
-        // ---- Crank phase & ignition angle events ----
+        const float gateTarget = sparkAllowed ? 1.0f : (isOverRevAudio ? 0.65f : 0.0f);
+        sparkGateSmooth_ += sparkGateSmoothCoef_ * (gateTarget - sparkGateSmooth_);
+
+        // Separate combustion (stops when ignition OFF) vs mechanical/pumping (continues while spinning).
+        const float combustTarget = (ignitionEnabled && rpm_ > 30.0f) ? 1.0f : 0.0f;
+        combustMix_ += combustMixCoef_ * (combustTarget - combustMix_);
+        const float motorTarget = (rpm_ > 60.0f) ? 1.0f : 0.0f;
+        motoringMix_ += motoringMixCoef_ * (motorTarget - motoringMix_);
+
+        // ---- Crank angle advance (with subtle speed ripple on 1-2 cyl for authentic thump) ----
+        const float rippleAmt = (localCylinders_ == 1)
+                                        ? 0.055f * (1.0f - 0.65f * rpmNormClamped)
+                                        : (localCylinders_ == 2 ? 0.022f * (1.0f - 0.65f * rpmNormClamped) : 0.0f);
+        const float speedRipple = 1.0f + rippleAmt * std::sin(static_cast<float>(crankAngle_) * (kPi / 180.0f));
         const double prevAngle = crankAngle_;
         double curAngle = prevAngle +
-                          (static_cast<double>(rpm_) / 60.0) * static_cast<double>(cycleDeg) *
-                                  static_cast<double>(dt);
-        if (curAngle >= static_cast<double>(cycleDeg)) {
-            curAngle = std::fmod(curAngle, static_cast<double>(cycleDeg));
+                          (static_cast<double>(rpm_) * static_cast<double>(speedRipple) / 60.0) *
+                                  static_cast<double>(kCycleDeg) * static_cast<double>(dt);
+        if (curAngle >= static_cast<double>(kCycleDeg)) {
+            curAngle = std::fmod(curAngle, static_cast<double>(kCycleDeg));
         }
         if (curAngle < 0.0) curAngle = 0.0;
         crankAngle_ = curAngle;
 
-        float fired = 0.0f;
-        if (localAngleCount_ > 0) {
-            for (int i = 0; i < localAngleCount_; ++i) {
-                float a = std::fmod(localAngles_[i], cycleDeg);
-                if (a < 0.0f) a += cycleDeg;
-                bool crossed;
-                if (curAngle >= prevAngle) {
-                    crossed = (static_cast<double>(a) > prevAngle &&
-                               static_cast<double>(a) <= curAngle);
-                } else {
-                    crossed = (static_cast<double>(a) > prevAngle ||
-                               static_cast<double>(a) <= curAngle);
-                }
-                if (crossed) fired += 1.0f;
-            }
-        }
-
-        const float cylinders = static_cast<float>(localCylinders_);
+        const float cylinders = static_cast<float>(std::max(1, localCylinders_));
         const float firingFreq = std::max((rpm_ / 60.0f) * cylinders * 0.5f, 4.0f);
         const float firingInterval = 1.0f / firingFreq;
 
-        // Trigger bipolar combustion pressure impulse + physical body thump + ignition crack.
-        if (fired > 0.0f && (sparkAllowed || isOverRevAudio)) {
+        // ---- Per-cylinder pulse train & exhaust-valve modulation (fixes uneven crank angles!) ----
+        const float pulseWindowDeg = (localCylinders_ == 1) ? 105.0f :
+                                     (localCylinders_ == 2) ? 118.0f :
+                                     (localCylinders_ == 3) ? 128.0f : 138.0f;
+        const float valveWindowDeg = 190.0f;
+        // Sharpness shapes the actual combustion pressure rise (not just white noise).
+        const float crispPow = 1.45f - 0.72f * smoothedCombustionCrispness_;
+
+        float perCylCombust = 0.0f;
+        float perCylMotoring = 0.0f;
+        float valveOpenSum = 0.0f;
+        float fired = 0.0f;
+        const int activeCyls = (localAngleCount_ > 0) ? localAngleCount_ : localCylinders_;
+        const float cylNorm = 1.0f / std::sqrt(static_cast<float>(std::max(1, activeCyls)));
+
+        for (int i = 0; i < activeCyls; ++i) {
+            const float fireAngle = (localAngleCount_ > 0)
+                                            ? localAngles_[i]
+                                            : (static_cast<float>(i) * (kCycleDeg / static_cast<float>(activeCyls)));
+            bool crossed;
+            if (curAngle >= prevAngle) {
+                crossed = (static_cast<double>(fireAngle) > prevAngle &&
+                           static_cast<double>(fireAngle) <= curAngle);
+            } else {
+                crossed = (static_cast<double>(fireAngle) > prevAngle ||
+                           static_cast<double>(fireAngle) <= curAngle);
+            }
+            if (crossed) {
+                fired += 1.0f;
+                cylJitter_[i] = 0.90f + 0.20f * (static_cast<float>(nextLcg() & 0xFFu) / 255.0f);
+            }
+
+            const float relDeg = wrap720(static_cast<float>(curAngle) - fireAngle);
+
+            // Exhaust valve opening envelope (properly in 0..720 degrees, per cylinder!).
+            if (relDeg < valveWindowDeg) {
+                const float vn = relDeg / valveWindowDeg;
+                valveOpenSum += std::sin(vn * kPi);
+            }
+
+            // Active cylinder combustion & motoring pumping pulse.
+            if (relDeg < pulseWindowDeg) {
+                const float u = relDeg / pulseWindowDeg;
+                const float envWin = std::sin(u * kPi);
+                const float rawTbl = lookupCombustion(std::pow(u, crispPow));
+                const float cylGain = cylAsym_[i & 7] * cylJitter_[i];
+                // Subtle cylinder-synced harmonic shimmer scaled with highRpmHowl & RPM.
+                const float howlAmt = smoothedHighRpmHowl_ * rpmNormClamped * (localCylinders_ == 1 ? 0.14f : 0.36f);
+                const float shimmer = std::sin(kTwoPi * u * 3.0f) * envWin * howlAmt;
+                perCylCombust += (rawTbl * envWin + shimmer) * cylGain;
+
+                // Air compression/vent pumping pulse (alive even when ignition is OFF!).
+                perCylMotoring += (std::sin(u * kTwoPi) * envWin * 0.65f + envWin * envWin * 0.35f) *
+                                  cylAsym_[i & 7];
+            }
+        }
+        const float valveOpen = clampf(valveOpenSum * 0.85f, 0.0f, 1.0f);
+
+        // Spark-triggered impulse & low-mid body thump (retains crisp single-cyl crest factor).
+        if (fired > 0.0f && (sparkAllowed || isOverRevAudio) && combustMix_ > 0.02f) {
             const float f = std::min(fired, 2.0f);
             const float ampJitter = 0.90f + 0.20f * (static_cast<float>(nextLcg() & 0xFFu) / 255.0f);
             pulseJitterDecay_ = 0.92f + 0.16f * (static_cast<float>(nextLcg() & 0xFFu) / 255.0f);
-            lastPulseAmp_ = ampJitter;
 
-            ignitionFast_ = std::min(ignitionFast_ + 0.85f * f * ampJitter, 1.75f);
-            ignitionSlow_ = std::min(ignitionSlow_ + 0.45f * f * ampJitter, 1.15f);
+            ignitionFast_ = std::min(ignitionFast_ + 0.78f * f * ampJitter, 1.65f);
+            ignitionSlow_ = std::min(ignitionSlow_ + 0.42f * f * ampJitter, 1.05f);
 
-            if (thumpEnv_ < 0.08f) {
+            // Re-trigger thump phase for crisp uneven firing rhythm on twins/triples.
+            if (localCylinders_ <= 3 || thumpEnv_ < 0.25f) {
                 thumpPhase_ = 0.0f;
             }
-            thumpEnv_ = std::min(thumpEnv_ + 0.80f * f * ampJitter, 1.25f);
+            thumpEnv_ = std::min(thumpEnv_ + 0.72f * f * ampJitter, 1.25f);
             thumpFreqHz_ = (localCylinders_ == 1)
-                                   ? (78.0f + 95.0f * rpmNormClamped)
-                                   : (95.0f + 160.0f * rpmNormClamped);
+                                   ? (72.0f + 58.0f * rpmNormClamped)
+                                   : (92.0f + 130.0f * rpmNormClamped);
 
-            crackEnv_ = std::min(crackEnv_ + 0.95f * f * ampJitter, 1.60f);
-            flowPulseEnv_ = std::min(flowPulseEnv_ + 0.90f * f, 1.25f);
+            crackEnv_ = std::min(crackEnv_ + 0.65f * f * ampJitter, 1.15f);
+            flowPulseEnv_ = std::min(flowPulseEnv_ + 0.85f * f, 1.15f);
         }
 
-        const float widthScale = (localCylinders_ == 1) ? 0.15f :
-                                 (localCylinders_ == 2) ? 0.18f : 0.22f;
-        const float fastTau = clampf(firingInterval * widthScale * pulseJitterDecay_, 0.00032f, 0.0045f);
-        const float slowTau = clampf(fastTau * 2.4f, 0.00078f, 0.0110f);
+        const float widthScale = (localCylinders_ == 1) ? 0.11f :
+                                 (localCylinders_ == 2) ? 0.14f : 0.18f;
+        const float fastTau = clampf(firingInterval * widthScale * pulseJitterDecay_, 0.00030f, 0.0038f);
+        const float slowTau = clampf(fastTau * 2.2f, 0.00070f, 0.0090f);
         ignitionFast_ *= std::exp(-dt / fastTau);
         ignitionSlow_ *= std::exp(-dt / slowTau);
 
         const float rawBipolar = ignitionFast_ - ignitionSlow_;
         ignitionSmooth_ += ignitionAttackCoef_ * (rawBipolar - ignitionSmooth_);
 
-        // Physical body thump oscillator.
-        const float thumpTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.24f : 0.34f),
-                                      0.0008f, 0.0095f);
+        const float thumpTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.20f : 0.26f),
+                                      0.0007f, 0.0082f);
         thumpEnv_ *= std::exp(-dt / thumpTau);
         thumpPhase_ += thumpFreqHz_ * dt;
         if (thumpPhase_ >= 1.0f) thumpPhase_ -= std::floor(thumpPhase_);
         const float tp = kTwoPi * thumpPhase_;
-        const float thumpWave = (0.58f * std::sin(tp) +
-                                 0.30f * std::sin(2.0f * tp) +
-                                 0.14f * std::sin(3.0f * tp) +
-                                 0.07f * std::sin(4.0f * tp)) *
-                                thumpEnv_;
+        const float thumpWave = (0.62f * std::sin(tp) +
+                                 0.28f * std::sin(2.0f * tp) +
+                                 0.12f * std::sin(3.0f * tp)) * thumpEnv_;
 
-        // Combustion crack bandpass: wide 0 -> 2.1 scaling so "燃燒室／火星塞" is unmistakably audible!
-        crackEnv_ *= crackDecay_;
+        // Dynamic crack decay strictly shorter than firing interval -> zero multi-cyl static saturation!
+        const float crackTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.10f : 0.13f),
+                                      0.00042f, 0.0026f);
+        crackEnv_ *= std::exp(-dt / crackTau);
         const float crackRaw = nextNoise();
         crackHpState_ = crackHpCoef_ * (crackHpState_ + crackRaw - crackHpPrevIn_);
         crackHpPrevIn_ = crackRaw;
         crackLpState_ += crackLpCoef_ * (crackHpState_ - crackLpState_);
         if (!(crackLpState_ == crackLpState_)) crackLpState_ = 0.0f;
-        const float crackSig = crackLpState_ * crackEnv_ * (2.10f * smoothedCombustionCrispness_);
+        const float cylCrackAtten = (localCylinders_ == 1) ? 0.72f :
+                                    (localCylinders_ == 2) ? 0.50f : 0.34f;
+        const float crackSig =
+                crackLpState_ * crackEnv_ * (0.95f * smoothedCombustionCrispness_ * cylCrackAtten);
 
-        // Pulse-modulated exhaust gas flow noise: wide 0 -> 1.0 scaling for "排氣中段（排氣氣流）".
-        const float flowTau = clampf(firingInterval * 0.42f, 0.0012f, 0.018f);
+        // Pulse-modulated exhaust gas flow noise (greatly reduced floor on multi-cylinder).
+        const float flowTau = clampf(firingInterval * 0.30f, 0.0009f, 0.014f);
         flowPulseEnv_ *= std::exp(-dt / flowTau);
         const float flowRaw = nextNoise();
         flowHpState_ = flowHpCoef_ * (flowHpState_ + flowRaw - flowHpPrevIn_);
         flowHpPrevIn_ = flowRaw;
         flowLpState_ += flowLpCoef_ * (flowHpState_ - flowLpState_);
         if (!(flowLpState_ == flowLpState_)) flowLpState_ = 0.0f;
-        const float flowFloor = (localCylinders_ <= 2) ? 0.05f : 0.16f;
-        const float overRevPumpBoost = isOverRevAudio ? 0.45f : 0.0f;
-        const float flowAmp = (smoothedExhaustFlow_ * (0.28f + 0.68f * effThrottle) + overRevPumpBoost) *
-                              (flowFloor + (1.0f - flowFloor) * flowPulseEnv_) *
-                              sparkGateSmooth_;
+        const float flowFloor = (localCylinders_ == 1) ? 0.02f : 0.04f;
+        const float overRevPumpBoost = isOverRevAudio ? 0.25f : 0.0f;
+        const float flowAmp =
+                (smoothedExhaustFlow_ * (0.14f + 0.34f * effThrottle) + overRevPumpBoost) *
+                (flowFloor + (1.0f - flowFloor) * flowPulseEnv_) *
+                (0.28f + 0.72f * sparkGateSmooth_);
         const float flowSig = flowLpState_ * flowAmp;
 
-        // Throttle-dependent airbox intake roar: wide 0 -> 1.5 scaling for "空濾盒／集氣箱（進氣吼聲）".
+        // Airbox intake roar (follows throttle & per-cylinder pulse).
         const float intakeRaw = nextNoise();
         intakeHpState_ = intakeHpCoef_ * (intakeHpState_ + intakeRaw - intakeHpPrevIn_);
         intakeHpPrevIn_ = intakeRaw;
         intakeLpState_ += intakeLpCoef_ * (intakeHpState_ - intakeLpState_);
         if (!(intakeLpState_ == intakeLpState_)) intakeLpState_ = 0.0f;
         const float intakeAmp =
-                smoothedIntakeRoar_ * (effThrottle * effThrottle * 0.95f + effThrottle * 0.25f) *
-                (0.25f + 0.75f * flowPulseEnv_) * (0.35f + 0.65f * rpmNormClamped) *
-                sparkGateSmooth_;
+                smoothedIntakeRoar_ * (effThrottle * effThrottle * 0.58f + effThrottle * 0.16f) *
+                (0.20f + 0.80f * flowPulseEnv_) * (0.30f + 0.70f * rpmNormClamped) *
+                (0.30f + 0.70f * combustMix_);
         const float intakeSig = intakeLpState_ * intakeAmp;
 
-        // Per-cylinder harmonic continuity.
-        float contScale = 1.0f;
-        if (localCylinders_ == 1) contScale = 0.0f;
-        else if (localCylinders_ == 2) contScale = 0.16f;
-        else if (localCylinders_ == 3) contScale = 0.42f;
-        else if (localCylinders_ == 4) contScale = 0.72f;
-        else if (localCylinders_ == 5) contScale = 0.85f;
-
-        firingPhase_ += firingFreq * dt;
-        if (firingPhase_ >= 1.0f) {
-            firingPhase_ -= std::floor(firingPhase_);
-            fireIndex_ = (fireIndex_ + 1) % std::max(1, localCylinders_);
-        }
-        // Lookup 256-sample asymmetric combustion pressure pulse wavetable (linear interpolation).
-        const float tblPos = firingPhase_ * static_cast<float>(kCombustionTableSize);
-        const int tblIdx0 = static_cast<int>(tblPos) & (kCombustionTableSize - 1);
-        const int tblIdx1 = (tblIdx0 + 1) & (kCombustionTableSize - 1);
-        const float tblFrac = tblPos - std::floor(tblPos);
-        const float cylScale = cylAsym_[fireIndex_ & 7];
-        const float pressurePulse =
-                (combustionTable_[tblIdx0] + (combustionTable_[tblIdx1] - combustionTable_[tblIdx0]) * tblFrac) *
-                cylScale;
-        // 12-harmonic Nyquist-safe sportbike spectrum:
-        // Heavy 1st..6th harmonics deliver thick meaty body; 7th..12th scale with highRpmHowl & RPM.
-        // Smooth fade-out before 0.42 * sampleRate prevents high-RPM aliasing fizz.
-        const float hBoost = 0.18f + 0.82f * smoothedHighRpmHowl_ * rpmNormClamped;
-        const float nyqLimit = 0.42f * sr;
-        static constexpr float kBaseWeights[12] = {
-            0.34f, 0.24f, 0.16f, 0.12f, 0.085f, 0.062f,
-            0.045f, 0.034f, 0.025f, 0.019f, 0.014f, 0.010f
-        };
-        float firingWave = 0.0f;
-        const float p = kTwoPi * firingPhase_;
-        for (int h = 1; h <= 12; ++h) {
-            const float hFreq = firingFreq * static_cast<float>(h);
-            if (hFreq >= nyqLimit) break;
-            const float nyqFade = clampf((nyqLimit - hFreq) / (0.08f * sr), 0.0f, 1.0f);
-            const float w = (h <= 6) ? kBaseWeights[h - 1] : (kBaseWeights[h - 1] * hBoost);
-            firingWave += w * nyqFade * std::sin(p * static_cast<float>(h));
-        }
-
+        // 1st-order crank reciprocating vibration (retained on 1-cyl too!) & 0.5-order rumble.
         const float crankFreq = rpm_ / 60.0f;
         crankSinePhase_ += crankFreq * dt;
         if (crankSinePhase_ >= 1.0f) crankSinePhase_ -= std::floor(crankSinePhase_);
@@ -1000,63 +964,68 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         if (subOctavePhase_ >= 1.0f) subOctavePhase_ -= std::floor(subOctavePhase_);
         const float subSine = std::sin(kTwoPi * subOctavePhase_);
 
-        const float loadScale = 0.48f + 0.52f * effThrottle;
-        const float driveGain = 1.10f + 0.75f * effThrottle;
-        const float rpmGain = 0.70f + 0.38f * rpmNormClamped;
+        const float mechOrderAmt = (localCylinders_ == 1) ? 0.28f :
+                                   (localCylinders_ == 2) ? 0.18f : 0.10f;
+        const float mechOrderWave = (crankSine * 0.65f + subSine * 0.35f) * mechOrderAmt;
 
-        float excitation = 0.0f;
-        if (ignitionMix_ > 0.0005f) {
-            const float pulseDrive = fastTanh(ignitionSmooth_ * driveGain) * 0.78f;
-            const float thumpAmt = (localCylinders_ == 1) ? 0.72f :
-                                   (localCylinders_ == 2) ? 0.55f : 0.34f;
-            const float bodyPunch = thumpWave * thumpAmt;
+        const float loadScale = 0.50f + 0.50f * effThrottle;
+        const float driveGain = 1.05f + 0.65f * effThrottle;
+        const float rpmGain = 0.74f + 0.34f * rpmNormClamped;
 
-            const float bedAmp =
-                    ((0.26f + 0.32f * rpmNormClamped) * sparkGateSmooth_) * contScale;
-            const float harmonicBody = (pressurePulse * 0.44f +
-                                        firingWave * 0.42f +
-                                        crankSine * (0.24f + 0.10f * effThrottle) +
-                                        subSine * 0.16f) *
-                                       bedAmp;
-
-            excitation = ((pulseDrive + bodyPunch + crackSig * 0.58f + harmonicBody) *
-                                  loadScale * rpmGain +
-                          flowSig * 1.35f +
-                          intakeSig * 1.55f) *
-                         ignitionMix_;
+        // Active combustion excitation (per-cylinder voice sum dominates!).
+        float combustExcitation = 0.0f;
+        if (combustMix_ > 0.0005f) {
+            const float pulseDrive = fastTanh(ignitionSmooth_ * driveGain) * 0.52f;
+            const float cylVoiceSig = perCylCombust * cylNorm * 0.92f;
+            const float thumpAmt = (localCylinders_ == 1) ? 0.58f :
+                                   (localCylinders_ == 2) ? 0.44f : 0.26f;
+            combustExcitation = ((cylVoiceSig + pulseDrive + thumpWave * thumpAmt +
+                                  crackSig + mechOrderWave) *
+                                         loadScale * rpmGain * sparkGateSmooth_ +
+                                 flowSig * 0.90f +
+                                 intakeSig * 1.15f) *
+                                combustMix_;
         }
 
-        // First DC blocker strictly removes any residual offset before comb filtering.
-        const float cleanExcitation = preExhaustDc_.process(excitation);
+        // Motoring / ignition-off pumping sound (keeps breathing as RPM coasts down!).
+        float motoringExcitation = 0.0f;
+        if (motoringMix_ > 0.0005f) {
+            const float motorRpmScale = clampf((rpm_ - 60.0f) / 4500.0f, 0.0f, 1.0f);
+            const float rawMotor = perCylMotoring * cylNorm * 0.80f + mechOrderWave * 0.65f;
+            motoringLpState_ += motoringLpCoef_ * (rawMotor - motoringLpState_);
+            if (!(motoringLpState_ == motoringLpState_)) motoringLpState_ = 0.0f;
+            // Audible muffled pumping when ignition is off; subtle blend when coasting.
+            const float offBoost = (1.0f - combustMix_) * 0.78f + 0.14f;
+            motoringExcitation = motoringLpState_ * offBoost * (0.28f + 0.72f * motorRpmScale) *
+                                 motoringMix_;
+        }
 
-        // Exhaust valve opening envelope (Farnell-style 4-stroke cycle: peaks during exhaust quadrant).
-        const float cycleNorm = static_cast<float>(crankAngle_ / (kTwoPi * 2.0));
-        const float cycleFrac = cycleNorm - std::floor(cycleNorm);
-        const float valveOpen = (cycleFrac > 0.72f)
-                                        ? std::sin(((cycleFrac - 0.72f) / 0.28f) * 3.14159265f)
-                                        : 0.0f;
+        const float cleanExcitation = preExhaustDc_.process(combustExcitation + motoringExcitation);
 
-        // AM-modulated mid-high combustion turbulence noise (breaks sterile synth tone).
-        const float turbRaw = nextNoise() * (0.35f + 0.65f * flowPulseEnv_) * (0.40f + 0.60f * effThrottle);
-        turbLpState_ += 0.22f * (turbRaw - turbLpState_);
+        // Gentle AM combustion turbulence (kept low to eliminate multi-cyl fizz).
+        const float turbRaw = nextNoise() * flowPulseEnv_ * (0.35f + 0.65f * effThrottle);
+        turbLpState_ += 0.14f * (turbRaw - turbLpState_);
         if (!(turbLpState_ == turbLpState_)) turbLpState_ = 0.0f;
-        const float amCombustNoise = turbLpState_ * (0.14f + 0.16f * smoothedCombustionCrispness_) * ignitionMix_;
+        const float amCombustNoise =
+                turbLpState_ * (0.04f + 0.06f * smoothedCombustionCrispness_) * combustMix_ * sparkGateSmooth_;
 
-        // Engine-block structural vibration bypass (~210 Hz LP of piston/combustion thump; bypasses sharp pipe).
-        const float blockCoef = onePoleLpCoef(210.0f, sr);
-        blockLpState_ += blockCoef * ((pressurePulse * 0.55f + crankSine * 0.45f) - blockLpState_);
+        // Engine-block structural rumble bypass (~215 Hz LP, alive on motoring too).
+        const float blockSrc = perCylCombust * cylNorm * 0.45f * combustMix_ +
+                               motoringLpState_ * 0.35f +
+                               crankSine * 0.35f;
+        blockLpState_ += blockLpCoef_ * (blockSrc - blockLpState_);
         if (!(blockLpState_ == blockLpState_)) blockLpState_ = 0.0f;
-        const float blockRumble = blockLpState_ * (0.18f + 0.14f * smoothedExhaustBass_) * loadScale * ignitionMix_;
+        const float blockRumble = blockLpState_ * (0.16f + 0.16f * smoothedExhaustBass_) *
+                                  (0.45f + 0.55f * loadScale) * motoringMix_;
 
-        // ---- Exhaust DSP (4-tube coupled waveguide modulated by exhaust valve) ----
+        // ---- Exhaust DSP ----
         const float wet = exhaust_.process(cleanExcitation + amCombustNoise, valveOpen);
-        const float openScale = 0.55f + 0.55f * (exhaust_.wetMix() > 0.0f ? localExhaustOpenness_ : 0.0f);
-        // Duck main roar slightly (~25%) during a backfire pop so the crack cuts cleanly through.
+        const float openScale = 0.62f + 0.48f * localExhaustOpenness_;
         const float popDuck = 1.0f - 0.26f * clampf(popEnv_, 0.0f, 1.0f);
         float preMaster = ((wet * exhaust_.wetMix() + cleanExcitation * exhaust_.dryMix()) * openScale +
                            blockRumble) * popDuck;
 
-        // ---- Backfire / overrun pops (clean, punchy, bypasses comb filter) ----
+        // ---- Backfire / overrun pops ----
         if (popHoldSamples_ > 0) --popHoldSamples_;
         if (backfireUiHoldSamples_ > 0) --backfireUiHoldSamples_;
         if (multiPopCount_ > 0 && localBackfireEnabled_ && !revLimitActive_) {
@@ -1073,7 +1042,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         }
         float rawPopSignal = 0.0f;
         if (localBackfireEnabled_ && smoothedBackfireIntensity_ > 0.001f &&
-            (popEnv_ > 0.001f || popCrackEnv_ > 0.001f) && ignitionMix_ > 0.0005f) {
+            (popEnv_ > 0.001f || popCrackEnv_ > 0.001f) && combustMix_ > 0.05f) {
             popBoomFreqHz_ += (88.0f - popBoomFreqHz_) * (dt * 34.0f);
             popBoomPhase_ += popBoomFreqHz_ * dt;
             if (popBoomPhase_ >= 1.0f) popBoomPhase_ -= std::floor(popBoomPhase_);
@@ -1084,12 +1053,12 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             if (!(popLpState1_ == popLpState1_)) popLpState1_ = 0.0f;
             popLpState2_ += popLpCoef_ * (popLpState1_ - popLpState2_);
             if (!(popLpState2_ == popLpState2_)) popLpState2_ = 0.0f;
-            const float crackBurst = popLpState2_ * popCrackEnv_ * 1.45f;
+            const float crackBurst = popLpState2_ * popCrackEnv_ * 1.40f;
 
             popSmooth_ += 0.28f * (std::min(popEnv_, 1.0f) - popSmooth_);
             const float popGain = 0.20f + 0.72f * smoothedBackfireIntensity_;
             rawPopSignal =
-                    fastTanh((boomWave * 0.85f + crackBurst) * 1.15f) * popGain * ignitionMix_;
+                    fastTanh((boomWave * 0.85f + crackBurst) * 1.15f) * popGain * combustMix_;
         } else {
             popSmooth_ *= popEnvDecay_;
         }
@@ -1098,11 +1067,8 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         popEnv_ *= popEnvDecay_;
         popCrackEnv_ *= popCrackDecay_;
 
-        // ---- Master LP + DC blocker + clean soft clip ----
-        masterLpState_ += masterLpCoef_ * (preMaster - masterLpState_);
-        if (!(masterLpState_ == masterLpState_)) masterLpState_ = 0.0f;
-
-        const float dcBlocked = masterDc_.process(masterLpState_);
+        // ---- Master DC blocker + clean soft clip ----
+        const float dcBlocked = masterDc_.process(preMaster);
         const float mixed = fastTanh(dcBlocked * masterMakeupGain_);
         const float outSample = clampf(mixed * smoothedGain_, -1.0f, 1.0f);
 
@@ -1110,7 +1076,6 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
             interleavedOut[frame * channels + ch] = outSample;
         }
 
-        // ---- Waveform telemetry decimation ----
         decimateAccum_ += outSample;
         if (++decimateCounter_ >= decimateStride_) {
             const float avg = decimateAccum_ / static_cast<float>(decimateStride_);

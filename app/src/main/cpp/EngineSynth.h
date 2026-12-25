@@ -5,9 +5,7 @@
 
 #include "ExhaustDsp.h"
 
-// Real-time engine sound synthesizer.
-// Control thread: prepare / setConfig / setControls / readTelemetry.
-// Audio thread: render (zero allocation, zero locks, zero logging).
+// Real-time engine sound synthesizer (zero alloc, lock-free audio thread).
 class EngineSynth {
 public:
     static constexpr int kMaxCylinders = 6;
@@ -18,10 +16,9 @@ public:
 
     EngineSynth() noexcept;
 
-    // Control thread, before starting the audio stream. Allocates all buffers.
     void prepare(int32_t sampleRate, int32_t channelCount) noexcept;
 
-    // Control thread (23 parameters matching NativeAudioBridge.nativeSetConfig).
+    // 23 parameters matching NativeAudioBridge.nativeSetConfig.
     void setConfig(int cylinders, const float* ignitionAnglesDeg, int angleCount,
                    int defaultGear, bool ignitionEnabled, float redlineRpm, float idleRpm,
                    float revResponse, float engineBrakeIntensity, float revLimitFreqHz,
@@ -32,19 +29,17 @@ public:
                    float backfireIntensity, float backfireTone,
                    int backfireMaxPops) noexcept;
 
-    // Control thread (downshift auto-blip runs internally when throttle is closed).
     void setControls(float throttle, int gear, bool ignitionEnabled,
                      float masterGain) noexcept;
 
-    // Audio thread.
     void render(float* interleavedOut, int32_t numFrames) noexcept;
 
-    // Control thread (lock-free snapshot).
     void readTelemetry(float* out) const noexcept;
 
 private:
     static constexpr int kControlTickSamples = 16;
     static constexpr int kNumGears = 6;
+    static constexpr int kCombustionTableSize = 256;
 
     struct DcBlocker {
         float prevIn = 0.0f;
@@ -70,6 +65,7 @@ private:
     float torqueFactor(float rpm) const noexcept;
     uint32_t nextLcg() noexcept;
     float nextNoise() noexcept;
+    float lookupCombustion(float normPhase) const noexcept;
 
     // ---- Atomics written by control thread ----
     std::atomic<int> cfgCylinders_{4};
@@ -103,14 +99,12 @@ private:
     std::atomic<bool> ctlIgnitionEnabled_{true};
     std::atomic<float> ctlMasterGain_{0.85f};
 
-    // Telemetry snapshot atomics.
     std::atomic<float> telemRpm_{0.0f};
     std::atomic<float> telemLoad_{0.0f};
     std::atomic<int> telemGear_{1};
     std::atomic<int> telemRevLimit_{0};
     std::atomic<int> telemBackfire_{0};
 
-    // Lock-free decimated waveform ring.
     std::atomic<float> waveRing_[kTelemetryWaveformSize];
     std::atomic<uint32_t> waveWriteCount_{0};
 
@@ -149,7 +143,6 @@ private:
     float localBackfireTone_ = 0.55f;
     int localBackfireMaxPops_ = 3;
 
-    // Smoothed control & tuning values.
     float throttleTarget_ = 0.0f;
     float masterGainTarget_ = 0.85f;
     float smoothedThrottle_ = 0.0f;
@@ -173,8 +166,10 @@ private:
     // Anti-pop transition smoothers.
     float sparkGateSmooth_ = 1.0f;
     float sparkGateSmoothCoef_ = 0.02f;
-    float ignitionMix_ = 1.0f;
-    float ignitionMixCoef_ = 0.005f;
+    float combustMix_ = 1.0f;
+    float combustMixCoef_ = 0.005f;
+    float motoringMix_ = 1.0f;
+    float motoringMixCoef_ = 0.005f;
     float popSigSmooth_ = 0.0f;
     float popSigSmoothCoef_ = 0.05f;
 
@@ -195,7 +190,6 @@ private:
     float upshiftRecoveryTarget_ = 0.0f;
     float upshiftRecoveryRate_ = 1.0f;
 
-    // Periodic rev limiter gate ("da-da-da" fuel cut).
     bool revLimitActive_ = false;
     bool revLimitGateOpen_ = true;
     bool prevRevLimitGateOpen_ = true;
@@ -205,33 +199,36 @@ private:
     float overRevPopCooldown_ = 0.0f;
     int backfireUiHoldSamples_ = 0;
     float blockLpState_ = 0.0f;
+    float blockLpCoef_ = 0.03f;
+    float motoringLpState_ = 0.0f;
+    float motoringLpCoef_ = 0.05f;
     float turbLpState_ = 0.0f;
     int controlCounter_ = 0;
 
-    // Crank / bipolar multi-layer combustion excitation.
+    // Crank & per-cylinder excitation state.
     double crankAngle_ = 0.0;
+    float cylJitter_[kMaxCylinders]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    float cylAsym_[8]{1.07f, 0.93f, 1.04f, 0.96f, 1.05f, 0.94f, 1.02f, 0.98f};
+    float combustionTable_[kCombustionTableSize]{};
+
     float ignitionFast_ = 0.0f;
     float ignitionSlow_ = 0.0f;
     float ignitionSmooth_ = 0.0f;
     float ignitionAttackCoef_ = 0.08f;
     float pulseJitterDecay_ = 1.0f;
-    float lastPulseAmp_ = 1.0f;
 
-    // Low-mid physical cylinder thump oscillator (re-triggered on every spark).
     float thumpPhase_ = 0.0f;
     float thumpEnv_ = 0.0f;
-    float thumpFreqHz_ = 115.0f;
+    float thumpFreqHz_ = 110.0f;
 
-    // Combustion crack transient (bandpass noise burst per spark).
+    // Bandpass noise layers (tamed for clean multi-cylinder tone).
     float crackEnv_ = 0.0f;
-    float crackDecay_ = 0.99f;
     float crackHpPrevIn_ = 0.0f;
     float crackHpState_ = 0.0f;
     float crackHpCoef_ = 0.93f;
     float crackLpState_ = 0.0f;
     float crackLpCoef_ = 0.35f;
 
-    // Pulse-modulated exhaust gas flow noise (prevents steady radio-static hiss).
     float flowHpPrevIn_ = 0.0f;
     float flowHpState_ = 0.0f;
     float flowHpCoef_ = 0.92f;
@@ -239,23 +236,16 @@ private:
     float flowLpCoef_ = 0.28f;
     float flowPulseEnv_ = 0.0f;
 
-    // Throttle-dependent airbox intake roar (~900-2800 Hz bandpass).
     float intakeHpPrevIn_ = 0.0f;
     float intakeHpState_ = 0.0f;
     float intakeHpCoef_ = 0.88f;
     float intakeLpState_ = 0.0f;
     float intakeLpCoef_ = 0.30f;
 
-    // Harmonic oscillators (scaled down strongly on 1-2 cyl).
-    static constexpr int kCombustionTableSize = 256;
-    float combustionTable_[kCombustionTableSize]{};
-    int fireIndex_ = 0;
-    float cylAsym_[8]{1.06f, 0.94f, 1.03f, 0.97f, 1.04f, 0.95f, 1.02f, 0.98f};
-    float firingPhase_ = 0.0f;
     float crankSinePhase_ = 0.0f;
     float subOctavePhase_ = 0.0f;
 
-    // Backfire / overrun pops (concussive boom + crack; bypasses comb filter).
+    // Backfire / overrun pops.
     float popEnv_ = 0.0f;
     float popEnvDecay_ = 0.997f;
     float popCrackEnv_ = 0.0f;
@@ -272,11 +262,8 @@ private:
     int multiPopCount_ = 0;
 
     uint32_t lcgState_ = 0x12345678u;
-    float masterLpState_ = 0.0f;
-    float masterLpCoef_ = 0.35f;
-    float masterMakeupGain_ = 1.45f;
+    float masterMakeupGain_ = 1.80f;
 
-    // Telemetry waveform decimation.
     int32_t decimateStride_ = 6;
     int32_t decimateCounter_ = 0;
     float decimateAccum_ = 0.0f;
