@@ -18,6 +18,7 @@ bulid/
 # Other
 treepack.py
 agents.md
+engine-note-sim-context.md
 
 # Settings
 .vscode/
