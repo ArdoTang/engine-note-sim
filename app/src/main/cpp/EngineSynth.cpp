@@ -152,7 +152,7 @@ void EngineSynth::prepare(int32_t sampleRate, int32_t channelCount) noexcept {
     combustMix_ = 1.0f;
     motoringMix_ = 1.0f;
     popSigSmooth_ = 0.0f;
-    masterMakeupGain_ = 1.55f;
+    masterMakeupGain_ = 3.0f;
 
     const float initPopLpHz = 420.0f * std::pow(1800.0f / 420.0f, smoothedBackfireTone_);
     popLpCoef_ = onePoleLpCoef(initPopLpHz, sr);
@@ -1130,15 +1130,15 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         const float widthScale = (localCylinders_ == 1) ? 0.11f :
                                  (localCylinders_ == 2) ? 0.14f : 0.18f;
         const float fastTau = clampf(firingInterval * widthScale * pulseJitterDecay_, 0.00030f, 0.0038f);
-        const float slowTau = clampf(fastTau * 2.2f, 0.00070f, 0.0090f);
+        const float slowTau = clampf(fastTau * 2.2f, 0.00070f, 0.0140f);
         ignitionFast_ *= std::exp(-dt / fastTau);
         ignitionSlow_ *= std::exp(-dt / slowTau);
 
         const float rawBipolar = ignitionFast_ - ignitionSlow_;
         ignitionSmooth_ += ignitionAttackCoef_ * (rawBipolar - ignitionSmooth_);
 
-        const float thumpTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.20f : 0.26f),
-                                      0.0007f, 0.0082f);
+        const float thumpTau = clampf(firingInterval * (localCylinders_ == 1 ? 0.30f : 0.36f),
+                                      0.0007f, 0.0280f);
         thumpEnv_ *= std::exp(-dt / thumpTau);
         thumpPhase_ += thumpFreqHz_ * dt;
         if (thumpPhase_ >= 1.0f) thumpPhase_ -= std::floor(thumpPhase_);
@@ -1162,7 +1162,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
                 crackLpState_ * crackEnv_ * (0.95f * smoothedCombustionCrispness_ * cylCrackAtten);
 
         // Pulse-modulated exhaust gas flow noise (greatly reduced floor on multi-cylinder).
-        const float flowTau = clampf(firingInterval * 0.30f, 0.0009f, 0.014f);
+        const float flowTau = clampf(firingInterval * 0.58f, 0.0009f, 0.0400f);
         flowPulseEnv_ *= std::exp(-dt / flowTau);
         const float flowRaw = nextNoise();
         flowHpState_ = flowHpCoef_ * (flowHpState_ + flowRaw - flowHpPrevIn_);
@@ -1305,8 +1305,8 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
                                   (1.0f + 0.55f * rpmNormClamped) * motoringMix_;
 
         // ---- Deterministic straight-through canister boom (zero wind noise floor) ----
-        const float canisterTau = clampf(firingInterval * (localCylinders_ <= 2 ? 0.32f : 0.45f),
-                                         0.0020f, 0.0110f);
+        const float canisterTau = clampf(firingInterval * (localCylinders_ <= 2 ? 0.42f : 0.68f),
+                                         0.0020f, 0.036f);
         canisterEnv_ *= std::exp(-dt / canisterTau);
         canisterPhase_ += canisterFreqHz_ * dt;
         if (canisterPhase_ >= 1.0f) canisterPhase_ -= std::floor(canisterPhase_);
@@ -1318,7 +1318,7 @@ void EngineSynth::render(float* interleavedOut, int32_t numFrames) noexcept {
         canisterGritLp_ += 0.12f * (nextNoise() * flowPulseEnv_ - canisterGritLp_);
         if (!(canisterGritLp_ == canisterGritLp_)) canisterGritLp_ = 0.0f;
         const float boomDfcoFloor = 1.0f - 0.42f * dfcoMix_;
-        const float boomRpmScale = 0.85f + 0.65f * rpmNormClamped;
+        const float boomRpmScale = 1.05f + 0.65f * rpmNormClamped;
         const float boomGain = (0.28f + 0.44f * smoothedExhaustBass_) *
                                (0.62f + 0.38f * effThrottle) * boomDfcoFloor *
                                boomRpmScale * (0.35f + 0.65f * combustMix_);
