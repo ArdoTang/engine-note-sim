@@ -7,7 +7,7 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kCycleDeg = 720.0f;
-constexpr float kGearRatios[6] = {3.40f, 2.38f, 1.74f, 1.32f, 1.02f, 0.80f};
+constexpr float kGearRatios[6] = {2.44f, 1.71f, 1.33f, 1.11f, 0.96f, 0.85f};
 constexpr float kFinalDrive = 7.8f;
 constexpr float kWheelRadius = 0.315f;
 constexpr float kVehicleMass = 280.0f;
@@ -577,7 +577,7 @@ void EngineSynth::updatePhysics(float effThrottle, bool ignitionEnabled) noexcep
         if (lastShiftWasDownshift_) {
             clutchCutDuration_ = (gear_ >= 4) ? 0.028f : (gear_ == 3 ? 0.036f : 0.046f);
         } else {
-            clutchCutDuration_ = (gear_ >= 5) ? 0.025f : (gear_ == 4 ? 0.034f : (gear_ == 3 ? 0.040f : 0.048f));
+            clutchCutDuration_ = (gear_ >= 5) ? 0.01f : (gear_ == 4 ? 0.015f : (gear_ == 3 ? 0.02f : 0.03f));
         }
         clutchCutTimer_ = clutchCutDuration_;
     }
