@@ -61,28 +61,62 @@ export class ThrottleZoneControl {
     return Math.min(1, Math.max(0, 1 - (e.clientY - rect.top) / h));
   }
 
+  // private readonly handlePointerDown = (e: PointerEvent) => {
+  //   e.preventDefault();
+  //   this.cancelRelease();
+  //   this.activePointerId = e.pointerId;
+  //   try {
+  //     this.el.setPointerCapture(e.pointerId);
+  //   } catch {
+  //     // Ignore if pointer capture isn't supported
+  //   }
+  //   this.setThrottle(this.valueFromEvent(e));
+  // };
+
+  private readonly pointers = new Map<number, number>(); // pointerId -> throttle value
+
   private readonly handlePointerDown = (e: PointerEvent) => {
     e.preventDefault();
     this.cancelRelease();
-    this.activePointerId = e.pointerId;
     try {
       this.el.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore if pointer capture isn't supported
+      // ignore
     }
-    this.setThrottle(this.valueFromEvent(e));
+    const val = this.valueFromEvent(e);
+    this.pointers.set(e.pointerId, val);
+    this.setThrottle(val);
   };
+
+  // private readonly handlePointerMove = (e: PointerEvent) => {
+  //   if (this.activePointerId !== e.pointerId) return;
+  //   e.preventDefault();
+  //   this.setThrottle(this.valueFromEvent(e));
+  // };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
-    if (this.activePointerId !== e.pointerId) return;
+    if (!this.pointers.has(e.pointerId)) return;
     e.preventDefault();
-    this.setThrottle(this.valueFromEvent(e));
+    const val = this.valueFromEvent(e);
+    this.pointers.set(e.pointerId, val);
+    this.setThrottle(val);
   };
 
+  // private readonly handlePointerUp = (e: PointerEvent) => {
+  //   if (this.activePointerId !== e.pointerId) return;
+  //   this.activePointerId = null;
+  //   this.startReleaseSpring();
+  // };
+
   private readonly handlePointerUp = (e: PointerEvent) => {
-    if (this.activePointerId !== e.pointerId) return;
-    this.activePointerId = null;
-    this.startReleaseSpring();
+    if (!this.pointers.has(e.pointerId)) return;
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size > 0) {
+      const remaining = Array.from(this.pointers.values());
+      this.setThrottle(remaining[remaining.length - 1]);
+    } else {
+      this.startReleaseSpring();
+    }
   };
 
   private startReleaseSpring() {

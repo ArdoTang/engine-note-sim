@@ -168,32 +168,63 @@ btnStartAudio.addEventListener('click', () => {
   void audioClient.start();
 });
 
-btnIgnition.addEventListener('click', () => {
+// btnIgnition.addEventListener('click', () => {
+//   config = { ...config, ignitionEnabled: !config.ignitionEnabled };
+//   updateHeaderAndGearUi();
+//   audioClient.sendConfig(config);
+//   audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
+// });
+
+function handleIgnition(e: PointerEvent) {
+  e.preventDefault();
   config = { ...config, ignitionEnabled: !config.ignitionEnabled };
   updateHeaderAndGearUi();
   audioClient.sendConfig(config);
   audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
-});
+}
+
+btnIgnition.addEventListener('pointerdown', handleIgnition);
 
 btnTuning.addEventListener('click', () => {
   drawer.open(config);
 });
 
-btnShiftUp.addEventListener('click', () => {
+// btnShiftUp.addEventListener('pointerdown', () => {
+//   if (gear < ENGINE_LIMITS.MAX_GEAR) {
+//     gear += 1;
+//     updateHeaderAndGearUi();
+//     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
+//   }
+// });
+
+// btnShiftDown.addEventListener('pointerdown', () => {
+//   if (gear > ENGINE_LIMITS.MIN_GEAR) {
+//     gear -= 1;
+//     updateHeaderAndGearUi();
+//     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
+//   }
+// });
+
+function handleShiftUp(e: PointerEvent) {
+  e.preventDefault();
   if (gear < ENGINE_LIMITS.MAX_GEAR) {
     gear += 1;
     updateHeaderAndGearUi();
     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
   }
-});
+}
 
-btnShiftDown.addEventListener('click', () => {
+function handleShiftDown(e: PointerEvent) {
+  e.preventDefault();
   if (gear > ENGINE_LIMITS.MIN_GEAR) {
     gear -= 1;
     updateHeaderAndGearUi();
     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
   }
-});
+}
+
+btnShiftUp.addEventListener('pointerdown', handleShiftUp);
+btnShiftDown.addEventListener('pointerdown', handleShiftDown);
 
 window.addEventListener('resize', () => {
   tach.resize();

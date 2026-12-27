@@ -254,6 +254,7 @@ html, body, #app {
   height: 192px;
   display: flex;
   gap: 14px;
+  touch-action: none;
 }
 
 .gear-col {
@@ -274,6 +275,7 @@ html, body, #app {
   font-size: 20px;
   font-weight: 700;
   cursor: pointer;
+  touch-action: none;
 }
 
 .shift-btn:disabled {
