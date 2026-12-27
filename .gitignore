@@ -10,6 +10,11 @@ local.properties
 *.keystore
 bulid/
 
+# Web PWA 暫存與建置產物
+web/node_modules/
+web/dist/
+web/.vite/
+
 # IDE 暫存
 .idea/caches/
 .idea/libraries/

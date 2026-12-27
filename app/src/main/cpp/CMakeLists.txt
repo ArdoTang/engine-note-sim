@@ -3,11 +3,18 @@ project("engine_synth")
 
 find_package(oboe REQUIRED CONFIG)
 
+set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core")
+
 add_library(engine_synth SHARED
         jni_bridge.cpp
-        EngineSynth.cpp
-        ExhaustDsp.cpp
         OboePlayer.cpp
+        "${CORE_DIR}/EngineSynth.cpp"
+        "${CORE_DIR}/ExhaustDsp.cpp"
+)
+
+target_include_directories(engine_synth PRIVATE
+        "${CORE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 target_compile_features(engine_synth PRIVATE cxx_std_17)
