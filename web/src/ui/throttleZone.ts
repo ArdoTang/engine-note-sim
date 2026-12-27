@@ -6,7 +6,7 @@ export class ThrottleZoneControl {
   private readonly fillEl: HTMLElement;
   private readonly valueEl: HTMLElement;
   private readonly onChange: (value: number) => void;
-  private activePointerId: number | null = null;
+  // private activePointerId: number | null = null;
   private value = 0;
   private releaseRaf: number | null = null;
   private lastReleaseTs = 0;
