@@ -73,7 +73,7 @@ engine-note-sim/
 | **Wasm C-ABI 橋接（`wasm_bridge.cpp`）** | 已完成（待 `emcc` 編譯） | 透過 `wasm_create` / `wasm_set_config`（23 參數）/ `wasm_set_controls` / `wasm_render` / `wasm_read_telemetry` 直接封裝 `core/EngineSynth`。 |
 | **單執行緒 `AudioWorklet`（`engine-worklet.js`）** | 已完成 | 直接以 `WebAssembly.instantiate` 載入 standalone `engine_synth.wasm`，避開 GitHub Pages 不支援 `COOP`/`COEP` 導致 `SharedArrayBuffer` 無法使用的限制；以 Transferable `Float32Array`（520 floats）約 `60 Hz` 回傳遙測。 |
 | **音訊生命週期（`EngineAudioClient.ts`）** | 已完成 | 需點擊「啟動引擎」解鎖 `AudioContext`（相容 iOS Safari 限制）；監聽 `visibilitychange` 於背景自動暫停／恢復。 |
-| **多點觸控與零延遲操作（`main.ts`, `throttleZone.ts`）** | 已完成 | 「點火 ON」與「▲／▼ 換檔」改用 `pointerdown` 搭配 `preventDefault()` 消除行動裝置 `click` 延遲；`ThrottleZoneControl` 改用 `Map<number, number>` 追蹤多指觸控（可邊催油門邊換檔不中斷）並支援 `48 ms` 回彈。 |
+| **多點觸控與零延遲操作（`main.ts`, `throttleZone.ts`, `style.css`）** | 已完成 | 移除 `setPointerCapture` 並改以 `window` 追蹤指標移動與放開，避免行動瀏覽器在按住油門時鎖死其他 `<button>`；升／降檔與點火按鈕改採 `touchstart` + `pointerdown` 雙軌去重（`80 ms` 防連觸）即時觸發，全域套用 `touch-action: none`（保留 `.drawer-body` `pan-y` 捲動）。 |
 | **儀表板與 23 參數調校面板** | 已完成 | 離屏 `<canvas>` 快取轉速錶靜態層、512 點即時波形示波器、7 顆換檔燈、完整 23 參數調校抽屜。 |
 | **PWA 與 GitHub Pages CI/CD** | 已完成 | `vite.config.ts` 設定 `base: '/engine-note-sim/'` 與 `vite-plugin-pwa`；`.github/workflows/deploy-web.yml` 監聽 `Weblize` 分支自動編譯 Wasm 與部署。 |
 
@@ -117,6 +117,7 @@ npm run build
 
 ## 5. 演進紀錄摘要
 
+- **2026-12-27（修復按住油門時無法換檔／點火）**：移除 `ThrottleZoneControl` 的 `setPointerCapture` 改由 `window` 追蹤指標（解決 Chrome／Android WebView 捕獲狀態吞掉第二指按鈕事件的問題）；按鈕改用 `touchstart` + `pointerdown` 雙軌去重觸發，並於全域加入 `touch-action: none` 與 `overscroll-behavior: none`。
 - **2026-12-27（Web 操作優化）**：將 Web 端點火與升／降檔按鈕改為 `pointerdown` 觸發消除延遲；重構 `ThrottleZoneControl` 支援多點觸控（`Map` 追蹤多指）以免換檔時中斷油門。
 - **2026-12-27（共生初版）**：抽離共用純 C++17 核心至 `core/`；更新 Android `CMakeLists.txt` 引用共用核心；建立 `web/` PWA 初版（`wasm_bridge.cpp`、`build-wasm.sh`、`engine-worklet.js`、Vite + TypeScript 儀表板與 23 參數調校面板）；新增 `.github/workflows/deploy-web.yml`。
 - 修正曲軸角速度 `kCycleDeg → kCycleDeg * 0.5`（解決四行程誤變二行程 2 倍速 BUG）；放寬怠速 `thumpTau` / `canisterTau` / `flowTau` / `slowTau` 上限。
