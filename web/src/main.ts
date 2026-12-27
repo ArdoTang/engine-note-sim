@@ -168,63 +168,48 @@ btnStartAudio.addEventListener('click', () => {
   void audioClient.start();
 });
 
-// btnIgnition.addEventListener('click', () => {
-//   config = { ...config, ignitionEnabled: !config.ignitionEnabled };
-//   updateHeaderAndGearUi();
-//   audioClient.sendConfig(config);
-//   audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
-// });
+function bindInstantButton(btn: HTMLButtonElement, action: () => void) {
+  let lastTriggerTime = 0;
+  const trigger = (e: Event) => {
+    if (e.cancelable) e.preventDefault();
+    if (btn.disabled) return;
+    const now = performance.now();
+    // 防止同一根手指同時觸發 touchstart 與 pointerdown 導致連跳兩檔
+    if (now - lastTriggerTime < 80) return;
+    lastTriggerTime = now;
+    action();
+  };
 
-function handleIgnition(e: PointerEvent) {
-  e.preventDefault();
+  btn.addEventListener('touchstart', trigger, { passive: false });
+  btn.addEventListener('pointerdown', trigger);
+}
+
+bindInstantButton(btnIgnition, () => {
   config = { ...config, ignitionEnabled: !config.ignitionEnabled };
   updateHeaderAndGearUi();
   audioClient.sendConfig(config);
   audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
-}
-
-btnIgnition.addEventListener('pointerdown', handleIgnition);
-
-btnTuning.addEventListener('click', () => {
-  drawer.open(config);
 });
 
-// btnShiftUp.addEventListener('pointerdown', () => {
-//   if (gear < ENGINE_LIMITS.MAX_GEAR) {
-//     gear += 1;
-//     updateHeaderAndGearUi();
-//     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
-//   }
-// });
-
-// btnShiftDown.addEventListener('pointerdown', () => {
-//   if (gear > ENGINE_LIMITS.MIN_GEAR) {
-//     gear -= 1;
-//     updateHeaderAndGearUi();
-//     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
-//   }
-// });
-
-function handleShiftUp(e: PointerEvent) {
-  e.preventDefault();
+bindInstantButton(btnShiftUp, () => {
   if (gear < ENGINE_LIMITS.MAX_GEAR) {
     gear += 1;
     updateHeaderAndGearUi();
     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
   }
-}
+});
 
-function handleShiftDown(e: PointerEvent) {
-  e.preventDefault();
+bindInstantButton(btnShiftDown, () => {
   if (gear > ENGINE_LIMITS.MIN_GEAR) {
     gear -= 1;
     updateHeaderAndGearUi();
     audioClient.sendControls(throttle, gear, config.ignitionEnabled, 1.0);
   }
-}
+});
 
-btnShiftUp.addEventListener('pointerdown', handleShiftUp);
-btnShiftDown.addEventListener('pointerdown', handleShiftDown);
+btnTuning.addEventListener('click', () => {
+  drawer.open(config);
+});
 
 window.addEventListener('resize', () => {
   tach.resize();

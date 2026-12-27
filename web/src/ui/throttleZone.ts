@@ -6,7 +6,8 @@ export class ThrottleZoneControl {
   private readonly fillEl: HTMLElement;
   private readonly valueEl: HTMLElement;
   private readonly onChange: (value: number) => void;
-  // private activePointerId: number | null = null;
+  private readonly pointers = new Map<number, number>(); // pointerId -> throttle value
+  private activePointerId: number | null = null;
   private value = 0;
   private releaseRaf: number | null = null;
   private lastReleaseTs = 0;
@@ -34,11 +35,19 @@ export class ThrottleZoneControl {
       grid.appendChild(line);
     }
 
+    this.el.addEventListener('touchstart', this.preventTouchDefault, { passive: false });
+    this.el.addEventListener('touchmove', this.preventTouchDefault, { passive: false });
+
+    // 僅在元素上監聽 pointerdown，移動與放開改綁定在 window，避免 setPointerCapture 鎖死其他按鈕
     this.el.addEventListener('pointerdown', this.handlePointerDown);
-    this.el.addEventListener('pointermove', this.handlePointerMove);
-    this.el.addEventListener('pointerup', this.handlePointerUp);
-    this.el.addEventListener('pointercancel', this.handlePointerUp);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
   }
+
+  private readonly preventTouchDefault = (e: TouchEvent) => {
+    if (e.cancelable) e.preventDefault();
+  };
 
   private cancelRelease() {
     if (this.releaseRaf !== null) {
@@ -61,60 +70,35 @@ export class ThrottleZoneControl {
     return Math.min(1, Math.max(0, 1 - (e.clientY - rect.top) / h));
   }
 
-  // private readonly handlePointerDown = (e: PointerEvent) => {
-  //   e.preventDefault();
-  //   this.cancelRelease();
-  //   this.activePointerId = e.pointerId;
-  //   try {
-  //     this.el.setPointerCapture(e.pointerId);
-  //   } catch {
-  //     // Ignore if pointer capture isn't supported
-  //   }
-  //   this.setThrottle(this.valueFromEvent(e));
-  // };
-
-  private readonly pointers = new Map<number, number>(); // pointerId -> throttle value
-
   private readonly handlePointerDown = (e: PointerEvent) => {
     e.preventDefault();
     this.cancelRelease();
-    try {
-      this.el.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
     const val = this.valueFromEvent(e);
     this.pointers.set(e.pointerId, val);
+    this.activePointerId = e.pointerId;
     this.setThrottle(val);
   };
-
-  // private readonly handlePointerMove = (e: PointerEvent) => {
-  //   if (this.activePointerId !== e.pointerId) return;
-  //   e.preventDefault();
-  //   this.setThrottle(this.valueFromEvent(e));
-  // };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
     if (!this.pointers.has(e.pointerId)) return;
-    e.preventDefault();
     const val = this.valueFromEvent(e);
     this.pointers.set(e.pointerId, val);
-    this.setThrottle(val);
+    if (this.activePointerId === e.pointerId) {
+      this.setThrottle(val);
+    }
   };
-
-  // private readonly handlePointerUp = (e: PointerEvent) => {
-  //   if (this.activePointerId !== e.pointerId) return;
-  //   this.activePointerId = null;
-  //   this.startReleaseSpring();
-  // };
 
   private readonly handlePointerUp = (e: PointerEvent) => {
     if (!this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
+
     if (this.pointers.size > 0) {
-      const remaining = Array.from(this.pointers.values());
-      this.setThrottle(remaining[remaining.length - 1]);
+      const entries = Array.from(this.pointers.entries());
+      const [nextId, nextVal] = entries[entries.length - 1];
+      this.activePointerId = nextId;
+      this.setThrottle(nextVal);
     } else {
+      this.activePointerId = null;
       this.startReleaseSpring();
     }
   };
@@ -143,9 +127,11 @@ export class ThrottleZoneControl {
 
   dispose() {
     this.cancelRelease();
+    this.el.removeEventListener('touchstart', this.preventTouchDefault);
+    this.el.removeEventListener('touchmove', this.preventTouchDefault);
     this.el.removeEventListener('pointerdown', this.handlePointerDown);
-    this.el.removeEventListener('pointermove', this.handlePointerMove);
-    this.el.removeEventListener('pointerup', this.handlePointerUp);
-    this.el.removeEventListener('pointercancel', this.handlePointerUp);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
   }
 }
